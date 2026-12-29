@@ -1,8 +1,10 @@
 {
-  "source": "Google Satellite (via BlenderGIS servicesDefs TMS & UTM Zone 51N)",
+  "source": "Google Satellite (via BlenderGIS servicesDefs TMS, reprojected EPSG:3857 -> UTM Zone 51N)",
+  "reprojected_crs": "UTM Zone 51N (EPSG:32651)",
+  "meridian_convergence_deg": -0.9214,
   "zoom": 17,
-  "width_px": 2048,
-  "height_px": 1409,
+  "width_px": 2304,
+  "height_px": 1633,
   "origin_wgs84": {
     "lat": 22.6425,
     "lon": 120.6065
@@ -17,10 +19,28 @@
     "min_z": -1000.0,
     "max_z": 800.0
   },
+  "wgs84_corners": {
+    "nw": {
+      "lat": 22.65136,
+      "lon": 120.595254
+    },
+    "ne": {
+      "lat": 22.651729,
+      "lon": 120.619955
+    },
+    "sw": {
+      "lat": 22.635113,
+      "lon": 120.595537
+    },
+    "se": {
+      "lat": 22.635482,
+      "lon": 120.620235
+    }
+  },
   "wgs84_bounds": {
-    "north": 22.651322,
-    "south": 22.635482,
-    "west": 120.592727,
+    "north": 22.651729,
+    "south": 22.635113,
+    "west": 120.595254,
     "east": 120.620235
   }
 }

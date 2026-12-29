@@ -2,7 +2,7 @@
  * BlenderGIS UTM Zone 51N local metric frame (+X East, -Z North)
  * Integrates:
  *   - 6 stitched TopoExport DXF tiles (地政司 Taiwan DTM 2024: 13,632 TIN pts, 32.5–118.8m)
- *   - Google Satellite Z17 orthophoto (2564x1600 px, pixel-accurate UTM51N crop)
+ *   - Google Satellite Z17 orthophoto (2304x1633 px, exact EPSG:3857 -> UTM51N reprojection)
  *   - Terrain Analysis Modes (Satellite | Elevation | Slope | Aspect) — BlenderGIS shader workflow
  *   - 422 extruded buildings (OSM 100 named + Overture 2026 heights) w/ harmonized satellite wall tones
  *   - 16,713 Meta/WRI 2026 canopy trees via 2 GPU InstancedMesh draw calls
@@ -139,7 +139,7 @@
       const colors = new Float32Array(pos.count * 3);
       geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
-      const satTex = new THREE.TextureLoader().load("assets/maps/npust_satellite.jpg", (loaded) => {
+      const satTex = new THREE.TextureLoader().load("assets/maps/npust_satellite.jpg?v=6", (loaded) => {
         this.applySatelliteWallTones(loaded.image);
       });
       satTex.anisotropy = 16;

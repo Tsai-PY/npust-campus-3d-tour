@@ -544,7 +544,7 @@
   const mmSatImg = new Image();
   let mmSatLoaded = false;
   mmSatImg.onload = () => { mmSatLoaded = true; };
-  mmSatImg.src = "assets/maps/npust_satellite.jpg";
+  mmSatImg.src = "assets/maps/npust_satellite.jpg?v=6";
 
   function worldToMM(x, z) {
     return [
