@@ -1,7 +1,10 @@
 /* NPUST (國立屏東科技大學) 3D GIS Campus Tour — Interactive Controller
- * Modes: Orbit Aerial | First-Person Walk | Campus Bike | Auto Guided Tour (20 Stops)
- * Features: Dijkstra Shortest-Path Routing, BlenderGIS Terrain Analysis, Day/Sunset/Night,
- *           2D Satellite Mini-Map, Responsive Native iOS PWA Controls, Official Map Lightbox
+ * Upgraded for P0/P1 Geomatics & 3-Device Standards:
+ *  - Real OSM Centerline Dijkstra Routing (2,470 nodes, building-obstacle excluded, slope% & accessibility)
+ *  - Live TWD97/TM2 (EPSG:3826) + WGS84 (6-dec) + TWVD2001 Elevation Telemetry
+ *  - Building Height Provenance (source / confidence / ~ estimated)
+ *  - Measure Tools (Point / Distance / Area / 48-sample Elevation Profile Canvas)
+ *  - Live Compass, Dynamic Scale Bar, Zoom +/- & Reset View, Elevation/Slope/Aspect Legend
  */
 (function () {
   "use strict";
@@ -67,39 +70,36 @@
   let routeBeacon = null;
   let routeBeaconT = 0;
 
-  // Walk / Bike First-Person State (starts inside Shoubi Gate facing east along 學府路)
+  // Measurement state
+  let measureMode = null; // null | 'point' | 'distance' | 'area' | 'profile'
+  let measurePts = [];
+
   const fpState = {
-    x: -1020,
-    z: 162,
-    yaw: -Math.PI / 2,
-    pitch: -0.02,
-    bob: 0,
-    keys: {},
-    dragging: false,
-    lastX: 0,
-    lastY: 0,
+    x: -1020, z: 162, yaw: -Math.PI / 2, pitch: -0.02, bob: 0,
+    keys: {}, dragging: false, lastX: 0, lastY: 0,
   };
 
-  // Auto-Tour Smooth Waypoints (20 NPUST highlights)
   const tourWaypoints = (DATA.highlights || []).map((h) => [h.x, h.z]);
 
-  function getWalkSurfaceY(x, z) {
-    return builder.getTerrainY(x, z);
-  }
+  function getWalkSurfaceY(x, z) { return builder.getTerrainY(x, z); }
 
   // 4. Camera Fly-To & Quick Views
   function flyTo(tx, tz, dist = 260, elev = 190, duration = 900) {
     if (currentMode !== "orbit") setMode("orbit");
     stopAutoTour();
     const ty = builder.getTerrainY(tx, tz) + 10;
+    if (duration <= 0) {
+      camera.position.set(tx + dist * 0.42, ty + elev, tz + dist * 0.88);
+      controls.target.set(tx, ty, tz);
+      controls.update();
+      return;
+    }
     new TWEEN.Tween(camera.position)
       .to({ x: tx + dist * 0.42, y: ty + elev, z: tz + dist * 0.88 }, duration)
-      .easing(TWEEN.Easing.Cubic.InOut)
-      .start();
+      .easing(TWEEN.Easing.Cubic.InOut).start();
     new TWEEN.Tween(controls.target)
       .to({ x: tx, y: ty, z: tz }, duration)
-      .easing(TWEEN.Easing.Cubic.InOut)
-      .start();
+      .easing(TWEEN.Easing.Cubic.InOut).start();
   }
 
   const QUICK_VIEWS = {
@@ -110,6 +110,25 @@
     sports: () => flyTo(845, -370, 430, 280),
     jingsih: () => flyTo(895, 425, 360, 220),
   };
+
+  // Zoom +/- & Compass North Reset
+  function zoomCamera(factor) {
+    if (currentMode !== "orbit") return;
+    const offset = camera.position.clone().sub(controls.target);
+    const newLen = Math.max(controls.minDistance, Math.min(controls.maxDistance, offset.length() * factor));
+    offset.setLength(newLen);
+    camera.position.copy(controls.target).add(offset);
+    controls.update();
+  }
+
+  function alignNorth() {
+    if (currentMode !== "orbit") { fpState.yaw = 0; return; }
+    const offset = camera.position.clone().sub(controls.target);
+    const horiz = Math.hypot(offset.x, offset.z);
+    new TWEEN.Tween(camera.position)
+      .to({ x: controls.target.x, y: camera.position.y, z: controls.target.z + Math.max(40, horiz) }, 500)
+      .easing(TWEEN.Easing.Cubic.Out).start();
+  }
 
   // 5. Mode Switching
   function setMode(mode) {
@@ -156,7 +175,7 @@
     btn.setAttribute("aria-pressed", "false");
   }
 
-  // 6. Day / Sunset / Night Lighting
+  // 6. Lighting Modes
   function setLighting(mode) {
     document.querySelectorAll(".lighting-btn").forEach((b) => {
       const active = b.dataset.light === mode;
@@ -164,84 +183,104 @@
       b.setAttribute("aria-pressed", String(active));
     });
     if (mode === "day") {
-      scene.background.setHex(0x87ceeb);
-      scene.fog.color.setHex(0x9ec5e6);
-      scene.fog.density = 0.00024;
-      sunLight.color.setHex(0xfffbeb);
-      sunLight.intensity = 1.25;
-      sunLight.position.set(620, 880, 520);
-      hemiLight.color.setHex(0xdbeafe);
-      hemiLight.groundColor.setHex(0x3f6212);
-      hemiLight.intensity = 0.78;
+      scene.background.setHex(0x87ceeb); scene.fog.color.setHex(0x9ec5e6); scene.fog.density = 0.00024;
+      sunLight.color.setHex(0xfffbeb); sunLight.intensity = 1.25; sunLight.position.set(620, 880, 520);
+      hemiLight.color.setHex(0xdbeafe); hemiLight.groundColor.setHex(0x3f6212); hemiLight.intensity = 0.78;
       builder.setNightTextures(false);
       if (builder.horizonSkirt) builder.horizonSkirt.material.color.setHex(0x3b5c49);
     } else if (mode === "sunset") {
-      scene.background.setHex(0xf97316);
-      scene.fog.color.setHex(0xfb923c);
-      scene.fog.density = 0.00032;
-      sunLight.color.setHex(0xfdba74);
-      sunLight.intensity = 1.48;
-      sunLight.position.set(-960, 220, 380);
-      hemiLight.color.setHex(0xfed7aa);
-      hemiLight.groundColor.setHex(0x431407);
-      hemiLight.intensity = 0.62;
+      scene.background.setHex(0xf97316); scene.fog.color.setHex(0xfb923c); scene.fog.density = 0.00032;
+      sunLight.color.setHex(0xfdba74); sunLight.intensity = 1.48; sunLight.position.set(-960, 220, 380);
+      hemiLight.color.setHex(0xfed7aa); hemiLight.groundColor.setHex(0x431407); hemiLight.intensity = 0.62;
       builder.setNightTextures(false);
       if (builder.horizonSkirt) builder.horizonSkirt.material.color.setHex(0x523420);
     } else {
-      scene.background.setHex(0x020617);
-      scene.fog.color.setHex(0x0f172a);
-      scene.fog.density = 0.00038;
-      sunLight.color.setHex(0x60a5fa);
-      sunLight.intensity = 0.45;
-      sunLight.position.set(-320, 680, -340);
-      hemiLight.color.setHex(0x1e3a8a);
-      hemiLight.groundColor.setHex(0x020617);
-      hemiLight.intensity = 0.36;
+      scene.background.setHex(0x020617); scene.fog.color.setHex(0x0f172a); scene.fog.density = 0.00038;
+      sunLight.color.setHex(0x60a5fa); sunLight.intensity = 0.45; sunLight.position.set(-320, 680, -340);
+      hemiLight.color.setHex(0x1e3a8a); hemiLight.groundColor.setHex(0x020617); hemiLight.intensity = 0.36;
       builder.setNightTextures(true);
     }
   }
 
-  // 7. Dijkstra Campus Shortest-Path Routing
-  function buildGraph() {
-    const adj = {};
-    const nodes = DATA.routing.nodes;
-    Object.keys(nodes).forEach((id) => (adj[id] = []));
-    DATA.routing.edges.forEach(([a, b]) => {
-      if (!nodes[a] || !nodes[b]) return;
-      const w = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z);
-      adj[a].push({ to: b, w });
-      adj[b].push({ to: a, w });
-    });
-    return adj;
-  }
-  const graphAdj = buildGraph();
+  // 7. Real OSM Centerline Dijkstra Shortest-Path Routing (2,470 nodes, obstacle-filtered)
+  const roadGraph = DATA.routing.graph;
 
-  function findShortestPath(startId, endId) {
-    if (startId === endId) return { path: [startId], dist: 0 };
-    const dist = {};
-    const prev = {};
-    const visited = new Set();
-    Object.keys(graphAdj).forEach((k) => (dist[k] = Infinity));
-    dist[startId] = 0;
+  function findShortestRoadPath(startNode, endNode) {
+    if (startNode === endNode) return { path: [startNode], dist: 0, gain: 0, loss: 0, maxSlope: 0, avgSlope: 0 };
+    const n = roadGraph.coords.length;
+    const dist = new Float64Array(n).fill(Infinity);
+    const prev = new Int32Array(n).fill(-1);
+    const visited = new Uint8Array(n);
+    dist[startNode] = 0;
 
-    while (true) {
-      let u = null;
-      let best = Infinity;
-      for (const k of Object.keys(dist)) {
-        if (!visited.has(k) && dist[k] < best) { best = dist[k]; u = k; }
+    // Simple binary min-heap for fast 2,470-node Dijkstra (<2ms)
+    const heap = [[0, startNode]];
+    const push = (item) => {
+      heap.push(item);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
       }
-      if (!u || u === endId) break;
-      visited.add(u);
-      for (const edge of graphAdj[u]) {
-        const alt = dist[u] + edge.w;
-        if (alt < dist[edge.to]) { dist[edge.to] = alt; prev[edge.to] = u; }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        while (true) {
+          let l = 2 * i + 1, r = 2 * i + 2, s = i;
+          if (l < heap.length && heap[l][0] < heap[s][0]) s = l;
+          if (r < heap.length && heap[r][0] < heap[s][0]) s = r;
+          if (s === i) break;
+          [heap[i], heap[s]] = [heap[s], heap[i]];
+          i = s;
+        }
+      }
+      return top;
+    };
+
+    while (heap.length) {
+      const [d, u] = pop();
+      if (visited[u]) continue;
+      visited[u] = 1;
+      if (u === endNode) break;
+      const edges = roadGraph.adj[u];
+      for (let i = 0; i < edges.length; i++) {
+        const [v, w] = edges[i];
+        if (!visited[v] && d + w < dist[v]) {
+          dist[v] = d + w;
+          prev[v] = u;
+          push([dist[v], v]);
+        }
       }
     }
-    if (dist[endId] === Infinity) return null;
+
+    if (!isFinite(dist[endNode])) return null;
     const path = [];
-    let cur = endId;
-    while (cur) { path.unshift(cur); cur = prev[cur]; }
-    return { path, dist: dist[endId] };
+    let cur = endNode;
+    while (cur !== -1) { path.push(cur); cur = prev[cur]; }
+    path.reverse();
+
+    let gain = 0, loss = 0, maxSlope = 0, sumAbsDz = 0, horizSum = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = roadGraph.coords[path[i]];
+      const b = roadGraph.coords[path[i + 1]];
+      const hDist = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const dz = b[2] - a[2];
+      if (dz > 0) gain += dz; else loss += -dz;
+      sumAbsDz += Math.abs(dz);
+      horizSum += hDist;
+      if (hDist > 2.0) {
+        const sl = (Math.abs(dz) / hDist) * 100;
+        if (sl > maxSlope) maxSlope = sl;
+      }
+    }
+    const avgSlope = horizSum > 1 ? (sumAbsDz / horizSum) * 100 : 0;
+    return { path, dist: dist[endNode], gain, loss, maxSlope, avgSlope };
   }
 
   function clearRouteVisual() {
@@ -259,19 +298,24 @@
 
   function renderRoute(startId, endId, shouldFly = true) {
     clearRouteVisual();
-    const res = findShortestPath(startId, endId);
+    const nMap = DATA.routing.nodes;
+    if (!nMap[startId] || !nMap[endId]) return;
+    const res = findShortestRoadPath(nMap[startId].node, nMap[endId].node);
     if (!res || res.path.length < 2) return;
 
     activeRoutePair = [startId, endId];
-    const nodes = DATA.routing.nodes;
-    activeRoutePoints = res.path.map((id) => [nodes[id].x, nodes[id].z]);
-    const pts3 = res.path.map((id) => {
-      const n = nodes[id];
-      return new THREE.Vector3(n.x, getWalkSurfaceY(n.x, n.z) + 5.5, n.z);
+    activeRoutePoints = res.path.map((idx) => [roadGraph.coords[idx][0], roadGraph.coords[idx][1]]);
+    const pts3 = res.path.map((idx) => {
+      const [x, z] = roadGraph.coords[idx];
+      return new THREE.Vector3(x, getWalkSurfaceY(x, z) + 3.2, z);
     });
 
-    const curve = new THREE.CatmullRomCurve3(pts3);
-    const tubeGeo = new THREE.TubeGeometry(curve, res.path.length * 16, 3.2, 8, false);
+    // Strict piecewise-linear CurvePath along OSM road centerlines (zero corner overshoot into buildings!)
+    const curvePath = new THREE.CurvePath();
+    for (let i = 0; i < pts3.length - 1; i++) {
+      curvePath.add(new THREE.LineCurve3(pts3[i], pts3[i + 1]));
+    }
+    const tubeGeo = new THREE.TubeGeometry(curvePath, Math.min(480, pts3.length * 4), 2.6, 8, false);
     const tubeMat = new THREE.MeshStandardMaterial({
       color: 0x2dd4bf, emissive: 0x0d9488, emissiveIntensity: 0.9, roughness: 0.25,
     });
@@ -279,43 +323,255 @@
 
     const makePin = (pos, color) => {
       const pin = new THREE.Mesh(
-        new THREE.ConeGeometry(7.0, 18.0, 12),
+        new THREE.ConeGeometry(6.5, 16.0, 12),
         new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.45 })
       );
       pin.rotation.x = Math.PI;
-      pin.position.set(pos.x, pos.y + 12, pos.z);
+      pin.position.set(pos.x, pos.y + 11, pos.z);
       builder.groups.route.add(pin);
     };
     makePin(pts3[0], 0x22c55e);
     makePin(pts3[pts3.length - 1], 0xf43f5e);
 
     routeBeacon = new THREE.Mesh(
-      new THREE.SphereGeometry(5.6, 14, 14),
+      new THREE.SphereGeometry(5.0, 14, 14),
       new THREE.MeshBasicMaterial({ color: 0xfef08a })
     );
     builder.groups.route.add(routeBeacon);
-    activeRouteCurve = curve;
+    activeRouteCurve = curvePath;
     routeBeaconT = 0;
 
     const meters = Math.round(res.dist);
-    const walkMin = Math.max(1, Math.ceil(meters / 75));
-    const bikeMin = Math.max(1, Math.ceil(meters / 210));
+    const walkMin = Math.max(1, Math.ceil((meters + res.gain * 6) / 72));
+    const bikeMin = Math.max(1, Math.ceil((meters + res.gain * 4) / 200));
+
+    let accClass = "acc-ok", accLabel = "♿ 無障礙友善路段（最大坡度 ≤ 5.0%）";
+    if (res.maxSlope > 8.33) {
+      accClass = "acc-steep";
+      accLabel = `⛰️ 含陡坡路段（最大 ${res.maxSlope.toFixed(1)}%，非無障礙）`;
+    } else if (res.maxSlope > 5.0) {
+      accClass = "acc-warn";
+      accLabel = `⚠️ 局部緩坡（最大 ${res.maxSlope.toFixed(1)}%，建議輔助）`;
+    }
+
     const summaryEl = document.getElementById("route-summary");
     summaryEl.hidden = false;
     summaryEl.innerHTML = `
-      <div><strong>最短距離：</strong>${meters} 公尺</div>
+      <div><strong>實測路網距離：</strong>${meters.toLocaleString()} 公尺（${res.path.length} 節點）</div>
       <div><strong>步行約 ${walkMin} 分鐘</strong> ・ <strong>單車約 ${bikeMin} 分鐘</strong></div>
-      <div style="margin-top:4px;font-size:13px;color:#e2e8f0;"><strong>途經：</strong>${res.path.map((id) => nodes[id].name.split("（")[0]).join(" → ")}</div>
+      <div><strong>高程變化：</strong>爬升 +${res.gain.toFixed(1)} m / 下降 -${res.loss.toFixed(1)} m</div>
+      <div><strong>坡度統計：</strong>平均 ${res.avgSlope.toFixed(1)}%・最大 ${res.maxSlope.toFixed(1)}%</div>
+      <div class="acc-badge ${accClass}">${accLabel}</div>
+      <div style="margin-top:6px;font-size:13px;color:#cbd5e1;">路線依據：OpenStreetMap 道路中心線（已排除建物多邊形障礙）</div>
     `;
 
     if (shouldFly) {
       const mid = pts3[Math.floor(pts3.length / 2)];
-      flyTo(mid.x, mid.z, Math.max(360, meters * 0.65), Math.max(240, meters * 0.46));
+      flyTo(mid.x, mid.z, Math.max(340, meters * 0.55), Math.max(220, meters * 0.42));
       closeSidebarIfCompact();
     }
   }
 
-  // 8. Info Card & Raycasting
+  // 8. Interactive Measurement Tools (Point / Distance / Area / Elevation Profile)
+  function clearMeasure() {
+    measurePts = [];
+    while (builder.groups.measure.children.length) {
+      const ch = builder.groups.measure.children[0];
+      if (ch.geometry) ch.geometry.dispose();
+      builder.groups.measure.remove(ch);
+    }
+    document.getElementById("profile-wrap").hidden = true;
+    document.getElementById("measure-output").textContent = measureMode
+      ? "已清除，請點擊 3D 地表新增量測點。"
+      : "尚未啟動量測工具。";
+  }
+
+  function setMeasureMode(mode) {
+    measureMode = measureMode === mode ? null : mode;
+    document.querySelectorAll(".measure-btn").forEach((b) => {
+      const act = b.dataset.measure === measureMode;
+      b.classList.toggle("active", act);
+      b.setAttribute("aria-pressed", String(act));
+    });
+    clearMeasure();
+    if (measureMode) {
+      const hints = {
+        point: "📍 點擊 3D 地表任一點，查詢 TWD97/TM2、WGS84 與 TWVD2001 高程及坡度。",
+        distance: "📏 連續點擊 3D 地表 2 點以上，量測水平／3D 距離與高差。",
+        area: "📐 連續點擊 3D 地表 3 點以上，計算多邊形面積（m²／公頃）與周長。",
+        profile: "📈 點擊 3D 地表 2 點以上，即時繪製 Taiwan DTM 2024 高程剖面圖。",
+      };
+      document.getElementById("measure-output").textContent = hints[measureMode];
+    }
+  }
+
+  function drawProfileCanvas(samples) {
+    const wrap = document.getElementById("profile-wrap");
+    const cv = document.getElementById("profile-canvas");
+    if (!samples.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+    ctx.fillStyle = "#020617";
+    ctx.fillRect(0, 0, W, H);
+
+    const minE = Math.min(...samples.map((s) => s.elev));
+    const maxE = Math.max(...samples.map((s) => s.elev));
+    const spanE = Math.max(2.0, maxE - minE);
+    const totalD = samples[samples.length - 1].dist;
+
+    const padL = 36, padR = 10, padT = 16, padB = 22;
+    const pw = W - padL - padR, ph = H - padT - padB;
+
+    // Grid & Y labels
+    ctx.strokeStyle = "rgba(148,163,184,0.22)";
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "11px sans-serif";
+    for (let i = 0; i <= 2; i++) {
+      const y = padT + (ph * i) / 2;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      const val = (maxE - (spanE * i) / 2).toFixed(1);
+      ctx.fillText(val + "m", 2, y + 4);
+    }
+
+    // Area fill
+    ctx.beginPath();
+    samples.forEach((s, idx) => {
+      const x = padL + (s.dist / totalD) * pw;
+      const y = padT + (1 - (s.elev - minE) / spanE) * ph;
+      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.lineTo(padL + pw, padT + ph);
+    ctx.lineTo(padL, padT + ph);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(45, 212, 191, 0.28)";
+    ctx.fill();
+
+    // Line
+    ctx.beginPath();
+    samples.forEach((s, idx) => {
+      const x = padL + (s.dist / totalD) * pw;
+      const y = padT + (1 - (s.elev - minE) / spanE) * ph;
+      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = "#5eead4";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // X ticks
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillText("0m", padL, H - 5);
+    ctx.fillText(`${Math.round(totalD)}m`, W - padR - 34, H - 5);
+  }
+
+  function handleMeasureClick(pt) {
+    const x = pt.x, z = pt.z;
+    if (measureMode === "point") {
+      clearMeasure();
+      measurePts = [[x, z]];
+    } else {
+      measurePts.push([x, z]);
+    }
+
+    // Rebuild 3D measure graphics
+    while (builder.groups.measure.children.length) {
+      const ch = builder.groups.measure.children[0];
+      if (ch.geometry) ch.geometry.dispose();
+      builder.groups.measure.remove(ch);
+    }
+    const pts3 = measurePts.map(([mx, mz]) => new THREE.Vector3(mx, builder.getTerrainY(mx, mz) + 2.5, mz));
+    pts3.forEach((v) => {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(3.2, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+      );
+      m.position.copy(v);
+      builder.groups.measure.add(m);
+    });
+
+    if (pts3.length >= 2) {
+      const linePts = measureMode === "area" && pts3.length >= 3 ? [...pts3, pts3[0]] : pts3;
+      const lGeo = new THREE.BufferGeometry().setFromPoints(linePts);
+      builder.groups.measure.add(new THREE.Line(lGeo, new THREE.LineBasicMaterial({ color: 0xf59e0b })));
+    }
+
+    const outEl = document.getElementById("measure-output");
+    if (measureMode === "point") {
+      const g = builder.localToGeo(x, z);
+      outEl.innerHTML = `
+        <div><strong>TWD97/TM2 (EPSG:3826)：</strong><br/>E ${g.tm2E.toLocaleString()} m, N ${g.tm2N.toLocaleString()} m</div>
+        <div><strong>WGS84：</strong>${g.lat.toFixed(6)}°N, ${g.lon.toFixed(6)}°E</div>
+        <div><strong>TWVD2001 高程：</strong>${g.elev.toFixed(1)} m</div>
+        <div><strong>地表坡度：</strong>${g.slopeDeg.toFixed(1)}°（${g.slopePct.toFixed(1)}%）</div>
+      `;
+    } else if (measureMode === "distance") {
+      let horiz = 0, dist3d = 0;
+      for (let i = 1; i < measurePts.length; i++) {
+        const dx = measurePts[i][0] - measurePts[i - 1][0];
+        const dz = measurePts[i][1] - measurePts[i - 1][1];
+        const h = Math.hypot(dx, dz);
+        const de = builder.getRawElevation(measurePts[i][0], measurePts[i][1]) - builder.getRawElevation(measurePts[i - 1][0], measurePts[i - 1][1]);
+        horiz += h;
+        dist3d += Math.hypot(h, de);
+      }
+      const eStart = builder.getRawElevation(measurePts[0][0], measurePts[0][1]);
+      const eEnd = builder.getRawElevation(measurePts[measurePts.length - 1][0], measurePts[measurePts.length - 1][1]);
+      outEl.innerHTML = `
+        <div><strong>點位數：</strong>${measurePts.length} 點</div>
+        <div><strong>水平距離：</strong>${horiz.toFixed(1)} m</div>
+        <div><strong>3D 表面距離：</strong>${dist3d.toFixed(1)} m</div>
+        <div><strong>起訖高差：</strong>${(eEnd - eStart >= 0 ? "+" : "")}${(eEnd - eStart).toFixed(1)} m</div>
+      `;
+    } else if (measureMode === "area") {
+      if (measurePts.length >= 3) {
+        let area = 0, perim = 0;
+        const m = measurePts.length;
+        for (let i = 0; i < m; i++) {
+          const [x0, z0] = measurePts[i];
+          const [x1, z1] = measurePts[(i + 1) % m];
+          area += x0 * z1 - x1 * z0;
+          perim += Math.hypot(x1 - x0, z1 - z0);
+        }
+        area = Math.abs(area) * 0.5;
+        // Translucent polygon fill
+        const shape = new THREE.Shape();
+        shape.moveTo(measurePts[0][0], -measurePts[0][1]);
+        for (let i = 1; i < m; i++) shape.lineTo(measurePts[i][0], -measurePts[i][1]);
+        shape.closePath();
+        const sGeo = new THREE.ShapeGeometry(shape);
+        sGeo.rotateX(-Math.PI / 2);
+        const avgY = pts3.reduce((s, v) => s + v.y, 0) / pts3.length;
+        const polyMesh = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.28, side: THREE.DoubleSide }));
+        polyMesh.position.y = avgY;
+        builder.groups.measure.add(polyMesh);
+
+        outEl.innerHTML = `
+          <div><strong>多邊形面積：</strong>${Math.round(area).toLocaleString()} m²</div>
+          <div><strong>公頃換算：</strong>${(area / 10000).toFixed(3)} ha</div>
+          <div><strong>周長：</strong>${perim.toFixed(1)} m（${m} 頂點）</div>
+        `;
+      } else {
+        outEl.textContent = `已選 ${measurePts.length} 點，請再點擊至少 ${3 - measurePts.length} 點構成多邊形。`;
+      }
+    } else if (measureMode === "profile") {
+      if (measurePts.length >= 2) {
+        const samples = builder.sampleElevationProfile(measurePts, 48);
+        drawProfileCanvas(samples);
+        const minE = Math.min(...samples.map((s) => s.elev));
+        const maxE = Math.max(...samples.map((s) => s.elev));
+        const tot = samples[samples.length - 1].dist;
+        outEl.innerHTML = `
+          <div><strong>剖面總長：</strong>${tot.toFixed(1)} m（48 取樣點）</div>
+          <div><strong>海拔範圍：</strong>${minE.toFixed(1)} m ～ ${maxE.toFixed(1)} m (TWVD2001)</div>
+          <div><strong>最大高差：</strong>${(maxE - minE).toFixed(1)} m</div>
+        `;
+      } else {
+        outEl.textContent = "已選起點，請再點擊終點（可多點）繪製高程剖面圖。";
+      }
+    }
+  }
+
+  // 9. Info Card & Raycasting
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
 
@@ -329,34 +585,37 @@
 
     const x = item.centroid ? item.centroid[0] : item.x !== undefined ? item.x : 0;
     const z = item.centroid ? item.centroid[1] : item.z !== undefined ? item.z : 0;
-    const geo = builder.localToLatLon(x, z);
-    const elev = builder.getRawElevation(x, z).toFixed(1);
+    const g = builder.localToGeo(x, z);
 
     title.textContent = item.name;
     subtitle.textContent = item.en || item.zone_label || "屏科大校園景點";
     desc.textContent = item.desc || "國立屏東科技大學實測地理空間設施。";
 
     if (kind === "building") {
+      const hPrefix = item.height_estimated ? "~" : "";
+      const hSrc = item.height_source || "類型預設估計";
+      const hConf = item.height_confidence || "低";
       specs.innerHTML = `
         <div class="spec-box"><span class="k">所屬分區</span><span class="v">${item.zone_label}</span></div>
-        <div class="spec-box"><span class="k">樓層／高度</span><span class="v">${item.floors} (${item.height}m)</span></div>
-        <div class="spec-box"><span class="k">WGS84 座標</span><span class="v">${geo.lat.toFixed(4)}°N, ${geo.lon.toFixed(4)}°E</span></div>
-        <div class="spec-box"><span class="k">DTM 海拔 / 圖資</span><span class="v">${elev} m (${item.source || "OSM"})</span></div>
+        <div class="spec-box"><span class="k">建物高度／樓層</span><span class="v">${hPrefix}${item.height} m（${item.floors}）</span></div>
+        <div class="spec-box full"><span class="k">高度來源／信心等級</span><span class="v">${hSrc}・信心：${hConf}${item.height_estimated ? "（估計值）" : ""}</span></div>
+        <div class="spec-box full"><span class="k">TWD97 / TM2 (EPSG:3826)</span><span class="v">E ${g.tm2E.toLocaleString()} m, N ${g.tm2N.toLocaleString()} m</span></div>
+        <div class="spec-box"><span class="k">WGS84 座標</span><span class="v">${g.lat.toFixed(6)}°N, ${g.lon.toFixed(6)}°E</span></div>
+        <div class="spec-box"><span class="k">高程 (TWVD2001)</span><span class="v">${g.elev.toFixed(1)} m</span></div>
       `;
     } else {
       specs.innerHTML = `
         <div class="spec-box"><span class="k">設施類型</span><span class="v">${kind === "water" ? "校園湖泊水域" : kind === "court" ? "戶外運動球場" : kind === "zone" ? "景觀教學園區" : "精選必訪地標"}</span></div>
-        <div class="spec-box"><span class="k">DTM 2024 海拔</span><span class="v">${elev} m</span></div>
-        <div class="spec-box"><span class="k">緯度 (N)</span><span class="v">${geo.lat.toFixed(5)}°</span></div>
-        <div class="spec-box"><span class="k">經度 (E)</span><span class="v">${geo.lon.toFixed(5)}°</span></div>
+        <div class="spec-box"><span class="k">高程 (TWVD2001)</span><span class="v">${g.elev.toFixed(1)} m</span></div>
+        <div class="spec-box full"><span class="k">TWD97 / TM2 (EPSG:3826)</span><span class="v">E ${g.tm2E.toLocaleString()} m, N ${g.tm2N.toLocaleString()} m</span></div>
+        <div class="spec-box full"><span class="k">WGS84 座標</span><span class="v">${g.lat.toFixed(6)}°N, ${g.lon.toFixed(6)}°E</span></div>
       `;
     }
     card.classList.add("visible");
   }
 
-  function findNearestRoutingNode(x, z) {
-    let bestId = "gate_main";
-    let bestD = Infinity;
+  function findNearestLandmarkId(x, z) {
+    let bestId = "gate_main", bestD = Infinity;
     Object.entries(DATA.routing.nodes).forEach(([id, n]) => {
       const d = Math.hypot(n.x - x, n.z - z);
       if (d < bestD) { bestD = d; bestId = id; }
@@ -390,6 +649,13 @@
     mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouse, camera);
+
+    if (measureMode && builder.terrainMesh) {
+      const tHits = raycaster.intersectObject(builder.terrainMesh, false);
+      if (tHits.length > 0) handleMeasureClick(tHits[0].point);
+      return;
+    }
+
     const hits = raycaster.intersectObjects(builder.clickableMeshes, false);
     if (hits.length > 0) {
       const ud = hits[0].object.userData;
@@ -397,27 +663,46 @@
     }
   });
 
-  // 9. Populate Sidebar Lists
+  // 10. Populate Sidebar Lists + Empty Search State
   function renderBuildingList(filterText = "") {
     const q = filterText.trim().toLowerCase();
     const listEl = document.getElementById("building-list");
     listEl.innerHTML = "";
 
-    const groups = {
-      gate_vet: [],
-      eco_north: [],
-      central_core: [],
-      sports_dorm: [],
-      south_lake: [],
-    };
+    const groups = { gate_vet: [], eco_north: [], central_core: [], sports_dorm: [], south_lake: [] };
     const seen = new Set();
+    let totalMatches = 0;
+
     DATA.buildings.forEach((b) => {
       if (!b.is_campus || !b.is_named || seen.has(b.name)) return;
       seen.add(b.name);
       const hay = `${b.name} ${b.code} ${b.en} ${b.desc} ${b.zone_label}`.toLowerCase();
       if (q && !hay.includes(q)) return;
-      if (groups[b.zone]) groups[b.zone].push(b);
+      if (groups[b.zone]) { groups[b.zone].push(b); totalMatches++; }
     });
+
+    const extras = [
+      ...DATA.waters.filter((w) => w.name === "映霞湖" || w.name === "靜思湖").map((w) => ({ kind: "water", item: w, dot: "湖", bg: "#0284c7" })),
+      ...DATA.zones_overlay.map((z) => ({ kind: "zone", item: z, dot: "景", bg: "#16a34a" })),
+    ].filter((e) => !q || `${e.item.name} ${e.item.en} ${e.item.desc}`.toLowerCase().includes(q));
+    totalMatches += extras.length;
+
+    if (totalMatches === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-search";
+      empty.innerHTML = `
+        <p>查無符合「<strong>${filterText.replace(/</g, "&lt;")}</strong>」的館舍或景點。</p>
+        <p style="font-size:14px;color:#cbd5e1;margin:6px 0 12px;">可試試：行政中心、情人坡、映霞湖、靜思湖、獸醫、體育館</p>
+        <button type="button" class="secondary-btn" id="btn-clear-search-empty">清除搜尋條件</button>
+      `;
+      listEl.appendChild(empty);
+      document.getElementById("btn-clear-search-empty").addEventListener("click", () => {
+        document.getElementById("building-search").value = "";
+        document.getElementById("top-search-input").value = "";
+        renderBuildingList("");
+      });
+      return;
+    }
 
     const addGroup = (title, items, fallback) => {
       if (!items.length) return;
@@ -426,6 +711,7 @@
       h.innerHTML = `<span>${title}</span><span>${items.length}</span>`;
       listEl.appendChild(h);
       items.forEach((b) => {
+        const hPre = b.height_estimated ? "~" : "";
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "list-item";
@@ -433,7 +719,7 @@
           <div class="item-dot" style="background:${b.color || fallback};">${(b.code || "館").slice(0, 2)}</div>
           <div class="item-meta">
             <div class="title">${b.name}</div>
-            <div class="sub">${b.floors}・${b.en}</div>
+            <div class="sub">${hPre}${b.height}m・${b.height_source}</div>
           </div>
         `;
         btn.addEventListener("click", () => {
@@ -450,12 +736,6 @@
     addGroup("核心學院・情人坡", groups.central_core, "#0ea5e9");
     addGroup("體育・人社與宿舍", groups.sports_dorm, "#e11d48");
     addGroup("養殖・牧場與靜思湖", groups.south_lake, "#14b8a6");
-
-    // Lakes & Scenic Zones in search
-    const extras = [
-      ...DATA.waters.filter((w) => w.name === "映霞湖" || w.name === "靜思湖").map((w) => ({ kind: "water", item: w, dot: "湖", bg: "#0284c7" })),
-      ...DATA.zones_overlay.map((z) => ({ kind: "zone", item: z, dot: "景", bg: "#16a34a" })),
-    ].filter((e) => !q || `${e.item.name} ${e.item.en} ${e.item.desc}`.toLowerCase().includes(q));
 
     if (extras.length) {
       const h = document.createElement("div");
@@ -517,9 +797,7 @@
     selFrom.value = "gate_main";
     selTo.value = "library";
 
-    document.getElementById("btn-calc-route").addEventListener("click", () => {
-      renderRoute(selFrom.value, selTo.value);
-    });
+    document.getElementById("btn-calc-route").addEventListener("click", () => renderRoute(selFrom.value, selTo.value));
     document.getElementById("btn-clear-route").addEventListener("click", clearRouteVisual);
 
     const presetsEl = document.getElementById("route-presets");
@@ -537,7 +815,9 @@
     });
   }
 
-  // 10. 2D Satellite Mini-Map
+  // 11. 2D Satellite Mini-Map (Collapsible on all devices)
+  const mmBox = document.getElementById("minimap-box");
+  const mmToggle = document.getElementById("btn-toggle-minimap");
   const mmCanvas = document.getElementById("minimap-canvas");
   const mmCtx = mmCanvas.getContext("2d");
   const MM_BOUNDS = { minX: -1135, maxX: 1290, minZ: -920, maxZ: 600 };
@@ -545,6 +825,14 @@
   let mmSatLoaded = false;
   mmSatImg.onload = () => { mmSatLoaded = true; };
   mmSatImg.src = "assets/maps/npust_satellite.jpg?v=6";
+
+  function setMiniMapOpen(open) {
+    mmBox.classList.toggle("minimized", !open);
+    mmToggle.textContent = open ? "－" : "＋";
+    mmToggle.setAttribute("aria-expanded", String(open));
+  }
+  setMiniMapOpen(window.innerWidth > 640);
+  mmToggle.addEventListener("click", () => setMiniMapOpen(mmBox.classList.contains("minimized")));
 
   function worldToMM(x, z) {
     return [
@@ -554,12 +842,10 @@
   }
 
   function drawMiniMap() {
-    if (window.innerWidth <= 640) return;
-    const w = mmCanvas.width;
-    const h = mmCanvas.height;
+    if (mmBox.classList.contains("minimized")) return;
+    const w = mmCanvas.width, h = mmCanvas.height;
     mmCtx.fillStyle = "#0f172a";
     mmCtx.fillRect(0, 0, w, h);
-
     if (mmSatLoaded) {
       const sx = ((MM_BOUNDS.minX - TB.min_x) / TB.width) * mmSatImg.width;
       const sy = ((MM_BOUNDS.minZ - TB.min_z) / TB.depth) * mmSatImg.height;
@@ -567,36 +853,27 @@
       const sh = ((MM_BOUNDS.maxZ - MM_BOUNDS.minZ) / TB.depth) * mmSatImg.height;
       mmCtx.drawImage(mmSatImg, sx, sy, sw, sh, 0, 0, w, h);
     }
-
-    // Named campus buildings
     DATA.buildings.forEach((b) => {
       if (!b.is_campus || !b.is_named) return;
       const [bx, by] = worldToMM(b.centroid[0], b.centroid[1]);
       mmCtx.fillStyle = b.color || "#fbbf24";
       mmCtx.fillRect(bx - 2, by - 2, 4, 4);
     });
-
-    // Lakes
     DATA.waters.filter((wt) => wt.name === "映霞湖" || wt.name === "靜思湖").forEach((wt) => {
       const [lx, ly] = worldToMM(wt.centroid[0], wt.centroid[1]);
       mmCtx.fillStyle = "#38bdf8";
       mmCtx.beginPath(); mmCtx.arc(lx, ly, 4.5, 0, Math.PI * 2); mmCtx.fill();
     });
-
-    // Active route
     if (activeRoutePoints && activeRoutePoints.length >= 2) {
       mmCtx.strokeStyle = "#5eead4";
-      mmCtx.lineWidth = 2.5;
+      mmCtx.lineWidth = 2.6;
       mmCtx.beginPath();
       activeRoutePoints.forEach(([rx, rz], idx) => {
         const [mx, my] = worldToMM(rx, rz);
-        if (idx === 0) mmCtx.moveTo(mx, my);
-        else mmCtx.lineTo(mx, my);
+        if (idx === 0) mmCtx.moveTo(mx, my); else mmCtx.lineTo(mx, my);
       });
       mmCtx.stroke();
     }
-
-    // Camera / Walker dot
     const cx = currentMode === "orbit" ? controls.target.x : fpState.x;
     const cz = currentMode === "orbit" ? controls.target.z : fpState.z;
     const [mx, my] = worldToMM(cx, cz);
@@ -609,48 +886,99 @@
     const rect = mmCanvas.getBoundingClientRect();
     const u = (e.clientX - rect.left) / rect.width;
     const v = (e.clientY - rect.top) / rect.height;
-    const wx = MM_BOUNDS.minX + u * (MM_BOUNDS.maxX - MM_BOUNDS.minX);
-    const wz = MM_BOUNDS.minZ + v * (MM_BOUNDS.maxZ - MM_BOUNDS.minZ);
-    flyTo(wx, wz, 340, 230);
+    flyTo(MM_BOUNDS.minX + u * (MM_BOUNDS.maxX - MM_BOUNDS.minX), MM_BOUNDS.minZ + v * (MM_BOUNDS.maxZ - MM_BOUNDS.minZ), 340, 230);
   });
 
-  // 11. Responsive Sidebar Open/Close State
+  // 12. Terrain Analysis Legend & Dynamic Scale Bar
+  function updateTerrainLegend(mode) {
+    const box = document.getElementById("terrain-legend");
+    if (mode === "satellite") { box.hidden = true; return; }
+    box.hidden = false;
+    const title = document.getElementById("legend-title");
+    const bar = document.getElementById("legend-bar");
+    const ticks = document.getElementById("legend-ticks");
+    const meta = document.getElementById("legend-meta");
+    const ex = builder.demScale.toFixed(1);
+    if (mode === "elevation") {
+      title.textContent = "高程分帶 (TWVD2001)";
+      bar.style.background = "linear-gradient(90deg,#14532d,#22c55e,#eab308,#ea580c,#fef3c7)";
+      ticks.innerHTML = `<span>${DATA.dem.min_elevation} m</span><span>75 m</span><span>${DATA.dem.max_elevation} m</span>`;
+    } else if (mode === "slope") {
+      title.textContent = "坡度分析 (Slope)";
+      bar.style.background = "linear-gradient(90deg,#14532d,#22c55e,#eab308,#ea580c)";
+      ticks.innerHTML = "<span>0° (平緩)</span><span>15°</span><span>≥32° (陡坡)</span>";
+    } else {
+      title.textContent = "坡向分析 (Aspect)";
+      bar.style.background = "linear-gradient(90deg,#ef4444,#eab308,#22c55e,#38bdf8,#a855f7,#ef4444)";
+      ticks.innerHTML = "<span>N 北</span><span>E 東</span><span>S 南</span><span>W 西</span>";
+    }
+    meta.textContent = `DTM 20m・等高距 5m/10m・誇張 ${ex}x`;
+  }
+
+  const scaleLabelEl = document.getElementById("scale-bar-label");
+  const scaleLineEl = document.getElementById("scale-bar-line");
+  const compassDialEl = document.getElementById("compass-dial");
+
+  function updateScaleAndCompass() {
+    // Dynamic Scale Bar at controls.target
+    const dist = camera.position.distanceTo(controls.target);
+    const vFovRad = (camera.fov * Math.PI) / 180;
+    const visibleH = 2 * Math.tan(vFovRad / 2) * Math.max(10, dist);
+    const metersPerPx = visibleH / Math.max(1, window.innerHeight);
+    const targetM = metersPerPx * 96;
+    const steps = [10, 20, 50, 100, 200, 500, 1000, 2000];
+    let chosen = steps[0];
+    for (const s of steps) { if (s <= targetM * 1.35) chosen = s; }
+    const px = Math.max(46, Math.min(130, Math.round(chosen / metersPerPx)));
+    scaleLineEl.style.width = `${px}px`;
+    scaleLabelEl.textContent = chosen >= 1000 ? `${chosen / 1000} km` : `${chosen} m`;
+
+    // Live Compass rotation (North = -Z)
+    let azRad = 0;
+    if (currentMode === "orbit") {
+      azRad = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+    } else {
+      azRad = -fpState.yaw;
+    }
+    compassDialEl.style.transform = `rotate(${(azRad * 180) / Math.PI}deg)`;
+  }
+
+  // 13. Responsive Sidebar / Bottom Drawer & Synced Top Search
   const sidebarEl = document.getElementById("sidebar");
   const sidebarBackdrop = document.getElementById("sidebar-backdrop");
   const toggleSidebarBtn = document.getElementById("btn-toggle-sidebar");
 
   function setSidebarOpen(open) {
     sidebarEl.classList.toggle("collapsed", !open);
-    toggleSidebarBtn.setAttribute("aria-expanded", String(open));
-    if (window.innerWidth <= 640) {
-      sidebarBackdrop.hidden = !open;
-    } else {
-      sidebarBackdrop.hidden = true;
-    }
+    if (toggleSidebarBtn) toggleSidebarBtn.setAttribute("aria-expanded", String(open));
+    sidebarBackdrop.hidden = !(open && window.innerWidth <= 640);
   }
-
-  function closeSidebarIfCompact() {
-    if (window.innerWidth <= 768) {
-      setSidebarOpen(false);
-    }
-  }
-
-  // Default state: collapsed on phone & iPad portrait, open on iPad landscape & laptop
+  function closeSidebarIfCompact() { if (window.innerWidth <= 768) setSidebarOpen(false); }
   setSidebarOpen(window.innerWidth > 900);
 
-  toggleSidebarBtn.addEventListener("click", () => {
-    setSidebarOpen(sidebarEl.classList.contains("collapsed"));
-  });
+  toggleSidebarBtn.addEventListener("click", () => setSidebarOpen(sidebarEl.classList.contains("collapsed")));
+  document.getElementById("btn-mobile-drawer").addEventListener("click", () => setSidebarOpen(sidebarEl.classList.contains("collapsed")));
   document.getElementById("btn-close-sidebar-mobile").addEventListener("click", () => setSidebarOpen(false));
   sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+
+  // Sync top search input & sidebar search input
+  const topSearch = document.getElementById("top-search-input");
+  const sideSearch = document.getElementById("building-search");
+  const onSearchInput = (val, fromTop) => {
+    if (fromTop) sideSearch.value = val; else topSearch.value = val;
+    document.querySelector('.tab-btn[data-tab="buildings"]').click();
+    renderBuildingList(val);
+    if (fromTop && val.trim().length > 0 && sidebarEl.classList.contains("collapsed")) {
+      setSidebarOpen(true);
+    }
+  };
+  topSearch.addEventListener("input", (e) => onSearchInput(e.target.value, true));
+  sideSearch.addEventListener("input", (e) => onSearchInput(e.target.value, false));
 
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => {
-        b.classList.remove("active");
-        b.setAttribute("aria-selected", "false");
-      });
+      document.querySelectorAll(".tab-btn").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); });
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       btn.setAttribute("aria-selected", "true");
@@ -658,11 +986,24 @@
     });
   });
 
-  document.getElementById("building-search").addEventListener("input", (e) => renderBuildingList(e.target.value));
+  // Measure buttons
+  document.querySelectorAll(".measure-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setMeasureMode(btn.dataset.measure);
+      closeSidebarIfCompact();
+    });
+  });
+  document.getElementById("btn-clear-measure").addEventListener("click", clearMeasure);
 
-  // Light-dismiss dialog helper (Modern Web Guidance)
-  function wireDialog(dialogEl, openBtn, closeBtns) {
-    if (openBtn) openBtn.addEventListener("click", () => dialogEl.showModal());
+  // Map Controls
+  document.getElementById("btn-compass").addEventListener("click", alignNorth);
+  document.getElementById("btn-zoom-in").addEventListener("click", () => zoomCamera(0.75));
+  document.getElementById("btn-zoom-out").addEventListener("click", () => zoomCamera(1.33));
+  document.getElementById("btn-reset-view").addEventListener("click", () => QUICK_VIEWS.overview());
+
+  // Dialogs
+  function wireDialog(dialogEl, openBtns, closeBtns) {
+    openBtns.forEach((b) => { if (b) b.addEventListener("click", () => dialogEl.showModal()); });
     closeBtns.forEach((b) => { if (b) b.addEventListener("click", () => dialogEl.close()); });
     if (!("closedBy" in HTMLDialogElement.prototype)) {
       const outside = (e) => {
@@ -676,9 +1017,8 @@
   }
 
   const mapDialog = document.getElementById("map-dialog");
-  wireDialog(mapDialog, document.getElementById("btn-open-map"), [
-    document.getElementById("btn-close-map-x"),
-    document.getElementById("btn-close-map-footer"),
+  wireDialog(mapDialog, [document.getElementById("btn-open-map"), document.getElementById("btn-mobile-map")], [
+    document.getElementById("btn-close-map-x"), document.getElementById("btn-close-map-footer"),
   ]);
   const mapImg = document.getElementById("official-map-img");
   const zoomBtn = document.getElementById("btn-map-zoom");
@@ -687,96 +1027,71 @@
     zoomBtn.textContent = z ? "🔎 縮回全圖" : "🔍 放大檢視細節";
   });
 
-  // QR Share (Laptop/iPad) vs Direct Share Button (Phone)
   const qrDialog = document.getElementById("qr-dialog");
   const qrImg = document.getElementById("qr-img");
   const qrUrlText = document.getElementById("qr-url-text");
-  wireDialog(qrDialog, document.getElementById("btn-open-qr"), [
-    document.getElementById("btn-close-qr-x"),
-    document.getElementById("btn-close-qr-footer"),
+  wireDialog(qrDialog, [document.getElementById("btn-open-qr")], [
+    document.getElementById("btn-close-qr-x"), document.getElementById("btn-close-qr-footer"),
   ]);
   document.getElementById("btn-open-qr").addEventListener("click", () => {
-    const url = location.href;
-    qrUrlText.textContent = url;
+    qrUrlText.textContent = location.href;
     if (navigator.onLine) {
       qrImg.style.display = "block";
-      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(url)}`;
+      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(location.href)}`;
       qrImg.onerror = () => { qrImg.style.display = "none"; };
-    } else {
-      qrImg.style.display = "none";
-    }
+    } else { qrImg.style.display = "none"; }
   });
   document.getElementById("btn-share-mobile").addEventListener("click", async () => {
-    const shareData = { title: "屏科大 NPUST 3D 立體校園導覽", text: "探索屏科大 3D 校園、情人坡、映霞湖與靜思湖！", url: location.href };
     try {
-      if (navigator.share) await navigator.share(shareData);
-      else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(location.href);
-        alert("已複製導覽網址！");
-      }
+      if (navigator.share) await navigator.share({ title: "屏科大 3D 立體校園導覽", url: location.href });
+      else if (navigator.clipboard) { await navigator.clipboard.writeText(location.href); alert("已複製導覽網址！"); }
     } catch (e) {}
   });
 
-  // Info Card Buttons
-  document.getElementById("btn-close-info").addEventListener("click", () => {
-    document.getElementById("info-card").classList.remove("visible");
-  });
+  // Info Card
+  document.getElementById("btn-close-info").addEventListener("click", () => document.getElementById("info-card").classList.remove("visible"));
   document.getElementById("btn-info-fly").addEventListener("click", () => {
     if (!selectedItem) return;
     const it = selectedItem.item;
-    const x = it.centroid ? it.centroid[0] : it.x;
-    const z = it.centroid ? it.centroid[1] : it.z;
-    flyTo(x, z, 200, 130);
+    flyTo(it.centroid ? it.centroid[0] : it.x, it.centroid ? it.centroid[1] : it.z, 200, 130);
   });
   document.getElementById("btn-info-route").addEventListener("click", () => {
     if (!selectedItem) return;
     const it = selectedItem.item;
-    const x = it.centroid ? it.centroid[0] : it.x;
-    const z = it.centroid ? it.centroid[1] : it.z;
-    const destId = findNearestRoutingNode(x, z);
+    const destId = findNearestLandmarkId(it.centroid ? it.centroid[0] : it.x, it.centroid ? it.centroid[1] : it.z);
     document.getElementById("route-to").value = destId;
     document.querySelector('.tab-btn[data-tab="routing"]').click();
     renderRoute(document.getElementById("route-from").value, destId);
   });
 
-  // Bottom Bar Mode & Quick Views
-  document.querySelectorAll(".mode-btn[data-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => setMode(btn.dataset.mode));
-  });
-  document.querySelectorAll(".mode-btn[data-view]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const fn = QUICK_VIEWS[btn.dataset.view];
-      if (fn) fn();
-    });
-  });
-  document.getElementById("btn-auto-tour").addEventListener("click", () => {
-    if (autoTourActive) stopAutoTour();
-    else startAutoTour();
-  });
+  // Bottom Bar & Lighting / GIS Controls
+  document.querySelectorAll(".mode-btn[data-mode]").forEach((btn) => btn.addEventListener("click", () => setMode(btn.dataset.mode)));
+  document.querySelectorAll(".mode-btn[data-view]").forEach((btn) => btn.addEventListener("click", () => { const fn = QUICK_VIEWS[btn.dataset.view]; if (fn) fn(); }));
+  document.getElementById("btn-auto-tour").addEventListener("click", () => { if (autoTourActive) stopAutoTour(); else startAutoTour(); });
   document.getElementById("btn-start-auto-tour").addEventListener("click", startAutoTour);
 
-  // Lighting, Terrain Analysis Mode & DEM Scale
-  document.querySelectorAll(".lighting-btn").forEach((btn) => {
-    btn.addEventListener("click", () => setLighting(btn.dataset.light));
-  });
+  document.querySelectorAll(".lighting-btn").forEach((btn) => btn.addEventListener("click", () => setLighting(btn.dataset.light)));
   document.getElementById("terrain-mode-select").addEventListener("change", (e) => {
     builder.setTerrainMode(e.target.value);
+    updateTerrainLegend(e.target.value);
   });
-  document.getElementById("lyr-bld-sat").addEventListener("change", (e) => {
-    builder.setBuildingSatelliteTexture(e.target.checked);
-  });
+  document.getElementById("lyr-bld-sat").addEventListener("change", (e) => builder.setBuildingSatelliteTexture(e.target.checked));
   document.getElementById("dem-scale-slider").addEventListener("input", (e) => {
     const val = parseFloat(e.target.value);
     document.getElementById("dem-scale-val").textContent = `${val.toFixed(1)}x`;
+    const metaEx = document.getElementById("meta-exag");
+    if (metaEx) metaEx.textContent = `${val.toFixed(1)}x`;
     builder.updateDemScale(val);
+    updateTerrainLegend(builder.terrainMode);
     if (activeRoutePair) renderRoute(activeRoutePair[0], activeRoutePair[1], false);
   });
 
   const layerMap = {
+    "lyr-contour-lines": "contourLines",
+    "lyr-contours": "contours",
     "lyr-campus": "campus",
     "lyr-context": "context",
     "lyr-trees": "trees",
-    "lyr-contours": "contours",
     "lyr-waters": "waters",
     "lyr-lawns": "lawnsCourts",
     "lyr-labels": "labels",
@@ -795,11 +1110,8 @@
   window.addEventListener("online", syncOnlineState);
   window.addEventListener("offline", syncOnlineState);
   syncOnlineState();
-
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    });
+    window.addEventListener("load", () => { navigator.serviceWorker.register("./sw.js").catch(() => {}); });
   }
 
   // Keyboard & Virtual D-Pad
@@ -825,34 +1137,38 @@
     if (window.innerWidth > 640) sidebarBackdrop.hidden = true;
   });
 
-  // Initialize UI Lists
+  // Initialize Lists
   renderBuildingList();
   renderHighlightList();
   initRoutingUI();
+  setTimeout(() => document.getElementById("loading-screen").classList.add("hidden"), 400);
 
-  setTimeout(() => {
-    document.getElementById("loading-screen").classList.add("hidden");
-  }, 420);
-
-  // Expose helper for programmatic inspection & testing
+  // Verification / Debug API
   window.npustApp = {
-    flyTo, setMode, setLighting, renderRoute, clearRouteVisual, setSidebarOpen,
-    setWalkPose: (x, z, yaw, pitch = -0.02) => {
-      fpState.x = x; fpState.z = z; fpState.yaw = yaw; fpState.pitch = pitch;
-    },
-    setTerrainMode: (m) => { document.getElementById("terrain-mode-select").value = m; builder.setTerrainMode(m); },
+    flyTo, setMode, setLighting, renderRoute, clearRouteVisual, setSidebarOpen, setMiniMapOpen, setMeasureMode,
+    setWalkPose: (x, z, yaw, pitch = -0.02) => { fpState.x = x; fpState.z = z; fpState.yaw = yaw; fpState.pitch = pitch; },
+    setTerrainMode: (m) => { document.getElementById("terrain-mode-select").value = m; builder.setTerrainMode(m); updateTerrainLegend(m); },
     openMap: () => mapDialog.showModal(),
     closeMap: () => mapDialog.close(),
-    showSampleBuilding: () => {
-      const b = DATA.buildings.find((x) => x.name === "行政中心") || DATA.buildings[0];
+    showSampleBuilding: (name = "行政中心") => {
+      const b = DATA.buildings.find((x) => x.name === name) || DATA.buildings[0];
       flyTo(b.centroid[0], b.centroid[1], 240, 150, 0);
       showInfoCard("building", b);
     },
+    runSampleProfile: () => {
+      document.querySelector('.tab-btn[data-tab="measure"]').click();
+      setMeasureMode("profile");
+      handleMeasureClick({ x: -1085, z: 162 });
+      handleMeasureClick({ x: 355, z: -88 });
+      handleMeasureClick({ x: 902, z: 445 });
+    },
+    localToGeo: (x, z) => builder.localToGeo(x, z),
     stats: DATA.meta.stats,
   };
 
-  // 12. Main Render Loop
+  // 14. Main Render Loop
   const clock = new THREE.Clock();
+  const telTm2 = document.getElementById("tel-tm2");
   const telCoord = document.getElementById("tel-coord");
   const telElev = document.getElementById("tel-elev");
 
@@ -865,7 +1181,7 @@
     builder.updateAnimations(dt, elapsed);
 
     if (activeRouteCurve && routeBeacon) {
-      routeBeaconT = (routeBeaconT + dt * 0.14) % 1;
+      routeBeaconT = (routeBeaconT + dt * 0.12) % 1;
       routeBeacon.position.copy(activeRouteCurve.getPointAt(routeBeaconT));
     }
 
@@ -892,11 +1208,8 @@
       if (fpState.keys.ArrowLeft || fpState.keys.KeyQ) fpState.yaw += turnSpeed * dt;
       if (fpState.keys.ArrowRight || fpState.keys.KeyE) fpState.yaw -= turnSpeed * dt;
 
-      const fwdX = -Math.sin(fpState.yaw);
-      const fwdZ = -Math.cos(fpState.yaw);
-      const rightX = Math.cos(fpState.yaw);
-      const rightZ = -Math.sin(fpState.yaw);
-
+      const fwdX = -Math.sin(fpState.yaw), fwdZ = -Math.cos(fpState.yaw);
+      const rightX = Math.cos(fpState.yaw), rightZ = -Math.sin(fpState.yaw);
       let moving = false;
       if (fpState.keys.KeyW || fpState.keys.ArrowUp) { fpState.x += fwdX * speed * dt; fpState.z += fwdZ * speed * dt; moving = true; }
       if (fpState.keys.KeyS || fpState.keys.ArrowDown) { fpState.x -= fwdX * speed * dt; fpState.z -= fwdZ * speed * dt; moving = true; }
@@ -905,7 +1218,6 @@
 
       fpState.x = Math.max(-1125, Math.min(1350, fpState.x));
       fpState.z = Math.max(-950, Math.min(750, fpState.z));
-
       if (moving) fpState.bob += dt * (currentMode === "bike" ? 9 : 11);
       const eyeH = (currentMode === "bike" ? 2.3 : 1.8) + (moving ? Math.sin(fpState.bob) * 0.14 : 0);
       const surfY = getWalkSurfaceY(fpState.x, fpState.z);
@@ -915,10 +1227,12 @@
 
     const focusX = currentMode === "orbit" ? controls.target.x : fpState.x;
     const focusZ = currentMode === "orbit" ? controls.target.z : fpState.z;
-    const ll = builder.localToLatLon(focusX, focusZ);
-    telCoord.textContent = `${ll.lat.toFixed(4)}°N, ${ll.lon.toFixed(4)}°E`;
-    telElev.textContent = `${builder.getRawElevation(focusX, focusZ).toFixed(1)} m`;
+    const geo = builder.localToGeo(focusX, focusZ);
+    telTm2.textContent = `E ${geo.tm2E.toLocaleString()}, N ${geo.tm2N.toLocaleString()}`;
+    telCoord.textContent = `${geo.lat.toFixed(6)}°N, ${geo.lon.toFixed(6)}°E`;
+    telElev.textContent = `${geo.elev.toFixed(1)} m`;
 
+    updateScaleAndCompass();
     drawMiniMap();
     renderer.render(scene, camera);
   }

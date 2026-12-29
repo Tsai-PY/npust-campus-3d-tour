@@ -29,6 +29,7 @@
       this.groups = {
         terrain: new THREE.Group(),
         contours: new THREE.Group(),
+        contourLines: new THREE.Group(),
         campus: new THREE.Group(),
         context: new THREE.Group(),
         trees: new THREE.Group(),
@@ -40,8 +41,10 @@
         labels: new THREE.Group(),
         traffic: new THREE.Group(),
         route: new THREE.Group(),
+        measure: new THREE.Group(),
       };
       this.groups.contours.visible = false;
+      this.groups.contourLines.visible = false;
       Object.values(this.groups).forEach((g) => this.scene.add(g));
 
       this.clickableMeshes = [];
@@ -100,16 +103,101 @@
       return (this.getRawElevation(x, z) - this.dem.min_elevation) * this.demScale;
     }
 
-    /** Approximate local (x, z) back to WGS84 (lat, lon) for live telemetry */
+    /** Exact UTM Zone 51N inverse -> WGS84 (lat, lon) */
     localToLatLon(x, z) {
-      const o = DATA.meta.origin;
-      const lat = o.lat + (-z) / 110742.0;
-      const lon = o.lon + x / (111320.0 * Math.cos((o.lat * Math.PI) / 180));
-      return { lat, lon };
+      const ou = DATA.meta.origin_utm51n || { easting: 254018.58, northing: 2505924.27 };
+      const E = ou.easting + x;
+      const N = ou.northing - z;
+      const a = 6378137.0;
+      const e2 = 0.00669438;
+      const e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+      const k0 = 0.9996;
+      const ep2 = e2 / (1 - e2);
+      const x0 = E - 500000.0;
+      const M = N / k0;
+      const mu = M / (a * (1 - e2 / 4 - (3 * e2 * e2) / 64 - (5 * e2 * e2 * e2) / 256));
+      const phi1 = mu
+        + ((3 * e1) / 2 - (27 * e1 * e1 * e1) / 32) * Math.sin(2 * mu)
+        + ((21 * e1 * e1) / 16 - (55 * Math.pow(e1, 4)) / 32) * Math.sin(4 * mu)
+        + ((151 * e1 * e1 * e1) / 96) * Math.sin(6 * mu);
+      const sinP = Math.sin(phi1);
+      const cosP = Math.cos(phi1);
+      const tanP = Math.tan(phi1);
+      const N1 = a / Math.sqrt(1 - e2 * sinP * sinP);
+      const R1 = (a * (1 - e2)) / Math.pow(1 - e2 * sinP * sinP, 1.5);
+      const C1 = ep2 * cosP * cosP;
+      const T1 = tanP * tanP;
+      const D = x0 / (N1 * k0);
+      const lat = phi1 - ((N1 * tanP) / R1) * (
+        (D * D) / 2
+        - ((5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * Math.pow(D, 4)) / 24
+        + ((61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * Math.pow(D, 6)) / 720
+      );
+      const lon = (123.0 * Math.PI) / 180 + (
+        D
+        - ((1 + 2 * T1 + C1) * Math.pow(D, 3)) / 6
+        + ((5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * Math.pow(D, 5)) / 120
+      ) / cosP;
+      return { lat: (lat * 180) / Math.PI, lon: (lon * 180) / Math.PI };
+    }
+
+    /** Exact WGS84/TWD97 (lat, lon) -> TWD97 / TM2 (EPSG:3826, central meridian 121°E, k0=0.9999) */
+    latLonToTWD97TM2(latDeg, lonDeg) {
+      const a = 6378137.0;
+      const e2 = 0.0066943800229;
+      const ep2 = e2 / (1 - e2);
+      const k0 = 0.9999;
+      const lon0 = (121.0 * Math.PI) / 180;
+      const lat = (latDeg * Math.PI) / 180;
+      const lon = (lonDeg * Math.PI) / 180;
+      const sinL = Math.sin(lat);
+      const cosL = Math.cos(lat);
+      const tanL = Math.tan(lat);
+      const N = a / Math.sqrt(1 - e2 * sinL * sinL);
+      const T = tanL * tanL;
+      const C = ep2 * cosL * cosL;
+      const A = (lon - lon0) * cosL;
+      const M = a * (
+        (1 - e2 / 4 - (3 * e2 * e2) / 64 - (5 * e2 * e2 * e2) / 256) * lat
+        - ((3 * e2) / 8 + (3 * e2 * e2) / 32 + (45 * e2 * e2 * e2) / 1024) * Math.sin(2 * lat)
+        + ((15 * e2 * e2) / 256 + (45 * e2 * e2 * e2) / 1024) * Math.sin(4 * lat)
+        - ((35 * e2 * e2 * e2) / 3072) * Math.sin(6 * lat)
+      );
+      const E = 250000.0 + k0 * N * (
+        A
+        + ((1 - T + C) * Math.pow(A, 3)) / 6
+        + ((5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.pow(A, 5)) / 120
+      );
+      const North = k0 * (
+        M + N * tanL * (
+          (A * A) / 2
+          + ((5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4)) / 24
+          + ((61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.pow(A, 6)) / 720
+        )
+      );
+      return { e: Math.round(E), n: Math.round(North) };
+    }
+
+    /** Compute local slope (deg & %) from Taiwan DTM 2024 finite differences */
+    getSlopeAt(x, z) {
+      const h = 4.0;
+      const dzdx = (this.getRawElevation(x + h, z) - this.getRawElevation(x - h, z)) / (2 * h);
+      const dzdz = (this.getRawElevation(x, z + h) - this.getRawElevation(x, z - h)) / (2 * h);
+      const grad = Math.hypot(dzdx, dzdz);
+      return { deg: (Math.atan(grad) * 180) / Math.PI, pct: grad * 100 };
+    }
+
+    localToGeo(x, z) {
+      const { lat, lon } = this.localToLatLon(x, z);
+      const tm2 = this.latLonToTWD97TM2(lat, lon);
+      const elev = this.getRawElevation(x, z);
+      const slope = this.getSlopeAt(x, z);
+      return { lat, lon, tm2E: tm2.e, tm2N: tm2.n, elev, slopeDeg: slope.deg, slopePct: slope.pct };
     }
 
     buildAll() {
       this.buildTerrain();
+      this.buildContourLines();
       this.buildRoads();
       this.buildWaters();
       this.buildZonesAndSports();
@@ -118,6 +206,88 @@
       this.buildHighlights();
       this.buildGatesAndPOIs();
       this.buildRoadTraffic();
+    }
+
+    /** Marching Squares 5m / 10m Topographic Contour Lines on Taiwan DTM 2024 */
+    buildContourLines() {
+      while (this.groups.contourLines.children.length) {
+        const ch = this.groups.contourLines.children[0];
+        if (ch.geometry) ch.geometry.dispose();
+        this.groups.contourLines.remove(ch);
+      }
+      const { cols, rows, elevations } = this.dem;
+      const b = this.bounds;
+      const minorSegs = [];
+      const majorSegs = [];
+
+      const minLv = Math.ceil(this.dem.min_elevation / 5) * 5;
+      const maxLv = Math.floor(this.dem.max_elevation / 5) * 5;
+
+      for (let lv = minLv; lv <= maxLv; lv += 5) {
+        const isMajor = lv % 10 === 0;
+        const target = isMajor ? majorSegs : minorSegs;
+        for (let r = 0; r < rows - 1; r++) {
+          const z0 = b.min_z + (b.max_z - b.min_z) * (r / (rows - 1));
+          const z1 = b.min_z + (b.max_z - b.min_z) * ((r + 1) / (rows - 1));
+          for (let c = 0; c < cols - 1; c++) {
+            const x0 = b.min_x + (b.max_x - b.min_x) * (c / (cols - 1));
+            const x1 = b.min_x + (b.max_x - b.min_x) * ((c + 1) / (cols - 1));
+            const v0 = elevations[r * cols + c];
+            const v1 = elevations[r * cols + c + 1];
+            const v2 = elevations[(r + 1) * cols + c + 1];
+            const v3 = elevations[(r + 1) * cols + c];
+            const pts = [];
+            const interp = (ax, az, av, bx, bz, bv) => {
+              if ((av < lv && bv >= lv) || (bv < lv && av >= lv)) {
+                const t = (lv - av) / (bv - av);
+                pts.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+              }
+            };
+            interp(x0, z0, v0, x1, z0, v1);
+            interp(x1, z0, v1, x1, z1, v2);
+            interp(x1, z1, v2, x0, z1, v3);
+            interp(x0, z1, v3, x0, z0, v0);
+            if (pts.length >= 2) {
+              const yA = (lv - this.dem.min_elevation) * this.demScale + 0.9;
+              target.push(pts[0][0], yA, pts[0][1], pts[1][0], yA, pts[1][1]);
+            }
+          }
+        }
+      }
+
+      if (minorSegs.length) {
+        const g1 = new THREE.BufferGeometry();
+        g1.setAttribute("position", new THREE.Float32BufferAttribute(minorSegs, 3));
+        this.groups.contourLines.add(new THREE.LineSegments(g1, new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.52 })));
+      }
+      if (majorSegs.length) {
+        const g2 = new THREE.BufferGeometry();
+        g2.setAttribute("position", new THREE.Float32BufferAttribute(majorSegs, 3));
+        this.groups.contourLines.add(new THREE.LineSegments(g2, new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.92 })));
+      }
+    }
+
+    /** Sample N-point elevation profile along an array of [x, z] waypoints */
+    sampleElevationProfile(pts, samples = 48) {
+      if (!pts || pts.length < 2) return [];
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) {
+        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      }
+      const total = cum[cum.length - 1];
+      if (total < 0.5) return [];
+      const out = [];
+      for (let s = 0; s <= samples; s++) {
+        const d = (total * s) / samples;
+        let seg = 0;
+        while (seg < cum.length - 2 && cum[seg + 1] < d) seg++;
+        const segLen = Math.max(0.001, cum[seg + 1] - cum[seg]);
+        const t = Math.max(0, Math.min(1, (d - cum[seg]) / segLen));
+        const x = pts[seg][0] + (pts[seg + 1][0] - pts[seg][0]) * t;
+        const z = pts[seg][1] + (pts[seg + 1][1] - pts[seg][1]) * t;
+        out.push({ dist: d, x, z, elev: this.getRawElevation(x, z) });
+      }
+      return out;
     }
 
     buildTerrain() {
@@ -346,8 +516,9 @@
       this.demAnchoredObjects.forEach((item) => {
         item.obj.position.y = this.getTerrainY(item.x, item.z) + item.yOffset;
       });
-      // Rebuild road ribbon heights cleanly
+      // Rebuild road ribbon & contour heights cleanly
       this.rebuildRoads();
+      this.buildContourLines();
       this.updateDxfTreesElevation();
     }
 
