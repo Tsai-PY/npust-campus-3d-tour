@@ -20,7 +20,7 @@
   <div id="loading-screen" role="status" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
     <p class="loading-title">正在載入屏科大 NPUST 3D 校園導覽…</p>
-    <p class="loading-sub">TWD97/TM2 (EPSG:3826)・TWVD2001 DTM 2024・OSM 路網中心線・15,955 實測林木</p>
+    <p class="loading-sub">TWD97/TM2 (EPSG:3826)・TWVD2001 DTM 2024・OSM 路網中心線・15,955 模型估計林木</p>
   </div>
 
   <!-- Offline Status Banner -->
@@ -102,7 +102,7 @@
 
       <!-- Tab 3: OSM Centerline Dijkstra Route Planner -->
       <section class="tab-panel" role="tabpanel" id="tab-routing" aria-labelledby="tab-btn-routing">
-        <p class="panel-note">沿 <strong>OSM 真實道路中心線</strong> 規劃（2,470 節點），自動避開建物多邊形並計算坡度與無障礙分級。</p>
+        <p class="panel-note">沿 <strong>OSM 道路中心線</strong> 規劃（2,470 節點，<strong>示意路線，非導航依據</strong>），自動避開建物多邊形並估算坡度與無障礙分級。</p>
         <div class="route-form">
           <label for="route-from">起點 (Start)</label>
           <select class="route-select" id="route-from"></select>
@@ -112,7 +112,7 @@
 
           <div class="route-actions">
             <button type="button" class="primary-btn" id="btn-calc-route">🧭 規劃道路路線</button>
-            <button type="button" class="secondary-btn" id="btn-clear-route">清除</button>
+            <button type="button" class="secondary-btn" id="btn-clear-route">清除路線</button>
           </div>
         </div>
 
@@ -170,7 +170,7 @@
         <label class="layer-row" for="lyr-bld-sat"><span>建物立面色調調和（灰白屋頂）</span><input type="checkbox" id="lyr-bld-sat" checked /></label>
         <label class="layer-row" for="lyr-campus"><span>校內館舍 (208 棟)</span><input type="checkbox" id="lyr-campus" checked /></label>
         <label class="layer-row" for="lyr-context"><span>周邊街廓建物 (169 棟)</span><input type="checkbox" id="lyr-context" checked /></label>
-        <label class="layer-row" for="lyr-trees"><span>實測林木植栽 (15,955 株)</span><input type="checkbox" id="lyr-trees" checked /></label>
+        <label class="layer-row" for="lyr-trees"><span>模型估計林木植栽 (15,955 株)</span><input type="checkbox" id="lyr-trees" checked /></label>
         <label class="layer-row" for="lyr-waters"><span>湖泊水域 (映霞／靜思湖)</span><input type="checkbox" id="lyr-waters" checked /></label>
         <label class="layer-row" for="lyr-lawns"><span>情人坡・運動場・球場群</span><input type="checkbox" id="lyr-lawns" checked /></label>
         <label class="layer-row" for="lyr-labels"><span>3D 館舍與地標標籤</span><input type="checkbox" id="lyr-labels" checked /></label>
@@ -180,19 +180,19 @@
 
         <div class="gis-meta-note">
           <strong>座標基準與精度揭露：</strong><br />
-          • 平面基準：<strong>TWD97 / TM2 (EPSG:3826)</strong> 與 WGS84<br />
-          • 高程基準：<strong>TWVD2001</strong>（20m 網格內插顯示至 0.1 m）<br />
+          • 平面基準：<strong>TWD97 / TM2 (EPSG:3826)</strong>（整數公尺）與 WGS84（6 位小數）<br />
+          • 高程基準：<strong>TWVD2001</strong>（20m DTM 內插，精度約 ±0.5–1.5 m，採 0.5 m 單位顯示）<br />
           • DTM 網格：地政司 Taiwan DTM 2024（原始 20m，3D 網格 26.7×25.4m，垂直誇張 <span id="meta-exag">1.0x</span>）<br />
           • 6 圖磚拼接精度：建物仿射 RMSE <strong>0.10–3.13 m</strong>，重疊接縫平均高程差 <strong>0.00–0.47 m</strong><br />
           <br />
           <strong>資料來源與授權（2026 建置）：</strong><br />
           • 地政司 Taiwan DTM 2024（政府資料開放授權第 1 版）<br />
           • OpenStreetMap（2026 擷取，ODbL）<br />
-          • Overture Maps Buildings 2026（ODbL）<br />
-          • Meta &amp; WRI Canopy Height v2 2026（CC BY 4.0）<br />
-          • Google Satellite Z=17 正射底圖（UTM51N 重投影）<br />
+          • Overture Maps Buildings 2026（OSM/Overture 輪廓，ODbL）<br />
+          • Meta &amp; WRI Canopy Height v2 2026（模型估計林木，CC BY 4.0）<br />
+          • Google Satellite Z=17 正射底圖（UTM51N 重投影，影像版權歸 Google／衛星資料供應商所有，僅供非商業校園導覽視覺化展示）<br />
           <br />
-          <strong>免責聲明：</strong>本系統僅供校園導覽、教學與視覺化參考，<strong>不可作為工程測量、地籍界址或法規審查依據</strong>。
+          <strong>免責聲明：</strong>本系統僅供校園導覽、教學與視覺化參考，<strong>不可作為工程測量、地籍界址、實際導航或法規審查依據</strong>。
         </div>
 
         <div class="share-block share-qr-desktop">
@@ -225,6 +225,9 @@
     <div class="legend-ticks" id="legend-ticks"></div>
     <div class="legend-meta" id="legend-meta">DTM 20m・等高距 5m/10m・誇張 1.0x</div>
   </div>
+
+  <!-- Floating Quick Clear-Route Pill (Visible when a route is active) -->
+  <button type="button" class="float-clear-route" id="btn-float-clear-route" hidden>✕ 清除路線</button>
 
   <!-- Dynamic Cartographic Scale Bar -->
   <div class="scale-bar-box" id="scale-bar-box" aria-label="動態比例尺">
@@ -331,8 +334,8 @@
   <script src="libs/three.min.js"></script>
   <script src="libs/OrbitControls.js"></script>
   <script src="libs/tween.umd.js"></script>
-  <script src="data/npust_campus_bundle.js?v=7"></script>
-  <script src="js/scene_builder.js?v=7"></script>
-  <script src="js/app.js?v=7"></script>
+  <script src="data/npust_campus_bundle.js?v=8"></script>
+  <script src="js/scene_builder.js?v=8"></script>
+  <script src="js/app.js?v=8"></script>
 </body>
 </html>

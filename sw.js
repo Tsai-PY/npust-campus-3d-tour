@@ -1,13 +1,13 @@
 /* NPUST 3D Campus Tour — Service Worker (Offline App Shell Cache) */
-const CACHE_NAME = "npust-campus-3d-v7";
+const CACHE_NAME = "npust-campus-3d-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./css/style.css",
-  "./js/scene_builder.js?v=7",
-  "./js/app.js?v=7",
-  "./data/npust_campus_bundle.js?v=7",
+  "./js/scene_builder.js?v=8",
+  "./js/app.js?v=8",
+  "./data/npust_campus_bundle.js?v=8",
   "./libs/three.min.js",
   "./libs/OrbitControls.js",
   "./libs/tween.umd.js",

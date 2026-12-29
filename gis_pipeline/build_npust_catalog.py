@@ -508,7 +508,7 @@ def build_catalog():
         if raw_name in NAME_ENRICH:
             display_name, en_name, desc = NAME_ENRICH[raw_name]
         else:
-            desc = f"位於屏科大校園{ZONE_LABELS[classify_zone(raw_name, cx, cz)]}，採 OSM 實測平面輪廓並結合 Taiwan DTM 2024（TWVD2001）地形高程建置。"
+            desc = f"位於屏科大校園{ZONE_LABELS[classify_zone(raw_name, cx, cz)]}，採 OSM/Overture 輪廓並結合 Taiwan DTM 2024（TWVD2001）地形高程建置。"
 
         zone = classify_zone(display_name, cx, cz) if is_campus else "context"
         col, rcol = ZONE_COLORS[zone]
@@ -581,7 +581,7 @@ def build_catalog():
             "is_dxf_detail": True,
             "centroid": [cx, cz],
             "polygon": db["polygon"],
-            "desc": "來自 TopoExport Overture Maps 2026 實測 3D 建物輪廓與高度資料，經 6 圖磚拼接對位融合。",
+            "desc": "來自 TopoExport Overture Maps 2026 之 OSM/Overture 輪廓與高度估計資料，經 6 圖磚拼接對位融合。",
         })
 
     # 3. Curated Official Map structures

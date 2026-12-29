@@ -81,6 +81,11 @@
 
   const tourWaypoints = (DATA.highlights || []).map((h) => [h.x, h.z]);
 
+  /** Format TWVD2001 elevation to 0.5m resolution (commensurate with 20m DTM ±0.5–1.5m accuracy) */
+  function fmtElev(val) {
+    return (Math.round(val * 2) / 2).toFixed(1);
+  }
+
   function getWalkSurfaceY(x, z) { return builder.getTerrainY(x, z); }
 
   // 4. Camera Fly-To & Quick Views
@@ -294,6 +299,8 @@
     activeRoutePoints = null;
     routeBeacon = null;
     document.getElementById("route-summary").hidden = true;
+    const floatBtn = document.getElementById("btn-float-clear-route");
+    if (floatBtn) floatBtn.hidden = true;
   }
 
   function renderRoute(startId, endId, shouldFly = true) {
@@ -357,13 +364,15 @@
     const summaryEl = document.getElementById("route-summary");
     summaryEl.hidden = false;
     summaryEl.innerHTML = `
-      <div><strong>實測路網距離：</strong>${meters.toLocaleString()} 公尺（${res.path.length} 節點）</div>
-      <div><strong>步行約 ${walkMin} 分鐘</strong> ・ <strong>單車約 ${bikeMin} 分鐘</strong></div>
-      <div><strong>高程變化：</strong>爬升 +${res.gain.toFixed(1)} m / 下降 -${res.loss.toFixed(1)} m</div>
-      <div><strong>坡度統計：</strong>平均 ${res.avgSlope.toFixed(1)}%・最大 ${res.maxSlope.toFixed(1)}%</div>
+      <div><strong>路網估算距離：</strong>${meters.toLocaleString()} 公尺（OSM道路中心線，示意路線，非導航依據）</div>
+      <div><strong>估算步行約 ${walkMin} 分鐘</strong> ・ <strong>單車約 ${bikeMin} 分鐘</strong></div>
+      <div><strong>高程變化：</strong>爬升 +${fmtElev(res.gain)} m / 下降 -${fmtElev(res.loss)} m</div>
+      <div><strong>估算坡度：</strong>平均 ${res.avgSlope.toFixed(1)}%・最大 ${res.maxSlope.toFixed(1)}%</div>
       <div class="acc-badge ${accClass}">${accLabel}</div>
-      <div style="margin-top:6px;font-size:13px;color:#cbd5e1;">路線依據：OpenStreetMap 道路中心線（已排除建物多邊形障礙）</div>
+      <div style="margin-top:6px;font-size:14px;color:#cbd5e1;">已排除建物多邊形障礙（${res.path.length} 道路節點），僅供導覽參考。</div>
     `;
+    const floatBtn = document.getElementById("btn-float-clear-route");
+    if (floatBtn) floatBtn.hidden = false;
 
     if (shouldFly) {
       const mid = pts3[Math.floor(pts3.length / 2)];
@@ -430,7 +439,7 @@
     for (let i = 0; i <= 2; i++) {
       const y = padT + (ph * i) / 2;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-      const val = (maxE - (spanE * i) / 2).toFixed(1);
+      const val = fmtElev(maxE - (spanE * i) / 2);
       ctx.fillText(val + "m", 2, y + 4);
     }
 
@@ -501,7 +510,7 @@
       outEl.innerHTML = `
         <div><strong>TWD97/TM2 (EPSG:3826)：</strong><br/>E ${g.tm2E.toLocaleString()} m, N ${g.tm2N.toLocaleString()} m</div>
         <div><strong>WGS84：</strong>${g.lat.toFixed(6)}°N, ${g.lon.toFixed(6)}°E</div>
-        <div><strong>TWVD2001 高程：</strong>${g.elev.toFixed(1)} m</div>
+        <div><strong>TWVD2001 高程：</strong>${fmtElev(g.elev)} m（±0.5–1.5m）</div>
         <div><strong>地表坡度：</strong>${g.slopeDeg.toFixed(1)}°（${g.slopePct.toFixed(1)}%）</div>
       `;
     } else if (measureMode === "distance") {
@@ -520,7 +529,7 @@
         <div><strong>點位數：</strong>${measurePts.length} 點</div>
         <div><strong>水平距離：</strong>${horiz.toFixed(1)} m</div>
         <div><strong>3D 表面距離：</strong>${dist3d.toFixed(1)} m</div>
-        <div><strong>起訖高差：</strong>${(eEnd - eStart >= 0 ? "+" : "")}${(eEnd - eStart).toFixed(1)} m</div>
+        <div><strong>起訖高差：</strong>${(eEnd - eStart >= 0 ? "+" : "")}${fmtElev(eEnd - eStart)} m</div>
       `;
     } else if (measureMode === "area") {
       if (measurePts.length >= 3) {
@@ -562,8 +571,8 @@
         const tot = samples[samples.length - 1].dist;
         outEl.innerHTML = `
           <div><strong>剖面總長：</strong>${tot.toFixed(1)} m（48 取樣點）</div>
-          <div><strong>海拔範圍：</strong>${minE.toFixed(1)} m ～ ${maxE.toFixed(1)} m (TWVD2001)</div>
-          <div><strong>最大高差：</strong>${(maxE - minE).toFixed(1)} m</div>
+          <div><strong>海拔範圍：</strong>${fmtElev(minE)} m ～ ${fmtElev(maxE)} m (TWVD2001)</div>
+          <div><strong>最大高差：</strong>${fmtElev(maxE - minE)} m</div>
         `;
       } else {
         outEl.textContent = "已選起點，請再點擊終點（可多點）繪製高程剖面圖。";
@@ -589,7 +598,7 @@
 
     title.textContent = item.name;
     subtitle.textContent = item.en || item.zone_label || "屏科大校園景點";
-    desc.textContent = item.desc || "國立屏東科技大學實測地理空間設施。";
+    desc.textContent = item.desc || "國立屏東科技大學 OSM/Overture 空間資料設施。";
 
     if (kind === "building") {
       const hPrefix = item.height_estimated ? "~" : "";
@@ -601,12 +610,12 @@
         <div class="spec-box full"><span class="k">高度來源／信心等級</span><span class="v">${hSrc}・信心：${hConf}${item.height_estimated ? "（估計值）" : ""}</span></div>
         <div class="spec-box full"><span class="k">TWD97 / TM2 (EPSG:3826)</span><span class="v">E ${g.tm2E.toLocaleString()} m, N ${g.tm2N.toLocaleString()} m</span></div>
         <div class="spec-box"><span class="k">WGS84 座標</span><span class="v">${g.lat.toFixed(6)}°N, ${g.lon.toFixed(6)}°E</span></div>
-        <div class="spec-box"><span class="k">高程 (TWVD2001)</span><span class="v">${g.elev.toFixed(1)} m</span></div>
+        <div class="spec-box"><span class="k">高程 (TWVD2001)</span><span class="v">${fmtElev(g.elev)} m</span></div>
       `;
     } else {
       specs.innerHTML = `
         <div class="spec-box"><span class="k">設施類型</span><span class="v">${kind === "water" ? "校園湖泊水域" : kind === "court" ? "戶外運動球場" : kind === "zone" ? "景觀教學園區" : "精選必訪地標"}</span></div>
-        <div class="spec-box"><span class="k">高程 (TWVD2001)</span><span class="v">${g.elev.toFixed(1)} m</span></div>
+        <div class="spec-box"><span class="k">高程 (TWVD2001)</span><span class="v">${fmtElev(g.elev)} m</span></div>
         <div class="spec-box full"><span class="k">TWD97 / TM2 (EPSG:3826)</span><span class="v">E ${g.tm2E.toLocaleString()} m, N ${g.tm2N.toLocaleString()} m</span></div>
         <div class="spec-box full"><span class="k">WGS84 座標</span><span class="v">${g.lat.toFixed(6)}°N, ${g.lon.toFixed(6)}°E</span></div>
       `;
@@ -723,6 +732,7 @@
           </div>
         `;
         btn.addEventListener("click", () => {
+          clearRouteVisual();
           flyTo(b.centroid[0], b.centroid[1], 240, 170);
           showInfoCard("building", b);
           closeSidebarIfCompact();
@@ -902,7 +912,10 @@
     if (mode === "elevation") {
       title.textContent = "高程分帶 (TWVD2001)";
       bar.style.background = "linear-gradient(90deg,#14532d,#22c55e,#eab308,#ea580c,#fef3c7)";
-      ticks.innerHTML = `<span>${DATA.dem.min_elevation} m</span><span>75 m</span><span>${DATA.dem.max_elevation} m</span>`;
+      const minE = fmtElev(DATA.dem.min_elevation);
+      const midE = fmtElev((DATA.dem.min_elevation + DATA.dem.max_elevation) * 0.5);
+      const maxE = fmtElev(DATA.dem.max_elevation);
+      ticks.innerHTML = `<span>${minE} m</span><span>${midE} m</span><span>${maxE} m</span>`;
     } else if (mode === "slope") {
       title.textContent = "坡度分析 (Slope)";
       bar.style.background = "linear-gradient(90deg,#14532d,#22c55e,#eab308,#ea580c)";
@@ -975,7 +988,7 @@
   topSearch.addEventListener("input", (e) => onSearchInput(e.target.value, true));
   sideSearch.addEventListener("input", (e) => onSearchInput(e.target.value, false));
 
-  // Tabs
+  // Tabs — auto-clear active route when switching to buildings / measure / gis tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); });
@@ -983,8 +996,13 @@
       btn.classList.add("active");
       btn.setAttribute("aria-selected", "true");
       document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      if (["buildings", "measure", "gis"].includes(btn.dataset.tab)) {
+        clearRouteVisual();
+      }
     });
   });
+
+  document.getElementById("btn-float-clear-route").addEventListener("click", clearRouteVisual);
 
   // Measure buttons
   document.querySelectorAll(".measure-btn").forEach((btn) => {
@@ -1134,7 +1152,11 @@
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
-    if (window.innerWidth > 640) sidebarBackdrop.hidden = true;
+    if (window.innerWidth > 640) {
+      sidebarBackdrop.hidden = true;
+    } else {
+      setMiniMapOpen(false);
+    }
   });
 
   // Initialize Lists
@@ -1230,7 +1252,7 @@
     const geo = builder.localToGeo(focusX, focusZ);
     telTm2.textContent = `E ${geo.tm2E.toLocaleString()}, N ${geo.tm2N.toLocaleString()}`;
     telCoord.textContent = `${geo.lat.toFixed(6)}°N, ${geo.lon.toFixed(6)}°E`;
-    telElev.textContent = `${geo.elev.toFixed(1)} m`;
+    telElev.textContent = `${fmtElev(geo.elev)} m`;
 
     updateScaleAndCompass();
     drawMiniMap();
