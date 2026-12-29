@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="屏科大3D導覽" />
+  <meta name="theme-color" content="#065f46" />
+  <meta name="description" content="國立屏東科技大學（屏科大 NPUST）3D 立體校園導覽系統：整合 BlenderGIS UTM 投影、Taiwan DTM 2024（6 圖磚拼接）、Overture 建物、Meta 樹冠林木、OpenStreetMap 與 Google 衛星影像。" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png" />
+  <title>國立屏東科技大學（屏科大 NPUST）3D 立體校園導覽系統</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Loading Overlay -->
+  <div id="loading-screen" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-title">正在載入屏科大 NPUST 3D 校園場景…</p>
+    <p class="loading-sub">BlenderGIS UTM 51N・Taiwan DTM 2024（6 圖磚）・Overture 建物・16,713 實測林木・Google 衛星正射底圖</p>
+  </div>
+
+  <!-- Offline Status Banner -->
+  <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
+    📡 目前為離線模式 — 已由 PWA 本機快取載入校園場景
+  </div>
+
+  <!-- Primary 3D Viewport -->
+  <main aria-label="國立屏東科技大學 3D 立體校園導覽畫布">
+    <div id="canvas-container"></div>
+  </main>
+
+  <!-- Compact Fixed Top HUD (height <= 64px) -->
+  <header class="hud-header">
+    <div class="brand-card">
+      <div class="brand-logo" aria-hidden="true">屏</div>
+      <div class="brand-title">
+        <h1>屏科大 3D 校園導覽</h1>
+        <p class="brand-sub">學府路1號・BlenderGIS ✕ DTM 2024 ✕ Google 衛星</p>
+      </div>
+      <div class="gis-badges">
+        <span class="badge">UTM 51N</span>
+        <span class="badge teal">6 圖磚 DTM</span>
+        <span class="badge amber">16,713 林木</span>
+      </div>
+    </div>
+
+    <div class="hud-top-right">
+      <div class="telemetry-pill" id="telemetry-pill" aria-label="即時地理座標與海拔高程">
+        <span>座標 <strong id="tel-coord">22.6425°N, 120.6065°E</strong></span>
+        <span>高程 <strong id="tel-elev">48.0 m</strong></span>
+      </div>
+      <button type="button" class="icon-btn" id="btn-toggle-sidebar" aria-expanded="true" aria-controls="sidebar" aria-label="開關導覽側邊欄">
+        <span aria-hidden="true">☰</span>
+        <span class="btn-label">導覽</span>
+      </button>
+      <button type="button" class="icon-btn" id="btn-open-map" aria-label="開啟官方校園平面圖原圖">
+        <span aria-hidden="true">🗺️</span>
+        <span class="btn-label">平面圖</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Backdrop for Sidebar Sheet -->
+  <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+  <!-- Left Compact Collapsible Sidebar -->
+  <aside class="sidebar" id="sidebar" aria-label="校園導覽功能欄">
+    <div class="sidebar-head-mobile">
+      <span class="sidebar-head-title">校園導覽面板</span>
+      <button type="button" class="close-btn" id="btn-close-sidebar-mobile" aria-label="收合導覽面板">×</button>
+    </div>
+
+    <div class="sidebar-tabs" role="tablist" aria-label="導覽功能分頁">
+      <button type="button" class="tab-btn active" role="tab" id="tab-btn-buildings" aria-selected="true" aria-controls="tab-buildings" data-tab="buildings">館舍</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-highlights" aria-selected="false" aria-controls="tab-highlights" data-tab="highlights">亮點</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-routing" aria-selected="false" aria-controls="tab-routing" data-tab="routing">路線</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-btn-gis" aria-selected="false" aria-controls="tab-gis" data-tab="gis">圖層</button>
+    </div>
+
+    <div class="sidebar-body">
+      <!-- Tab 1: Buildings & Facilities -->
+      <section class="tab-panel active" role="tabpanel" id="tab-buildings" aria-labelledby="tab-btn-buildings">
+        <label for="building-search" class="visually-hidden">搜尋屏科大館舍、學院、宿舍與景點</label>
+        <input type="search" class="search-box" id="building-search" placeholder="搜尋館舍、學院、湖泊…" />
+        <div id="building-list"></div>
+      </section>
+
+      <!-- Tab 2: 20 Campus Highlights & Auto Tour -->
+      <section class="tab-panel" role="tabpanel" id="tab-highlights" aria-labelledby="tab-btn-highlights">
+        <p class="panel-note">收錄壽比路大門、情人坡、映霞湖、收容中心、圖書與會展館、靜思湖等 20 處必訪景點。</p>
+        <button type="button" class="primary-btn full-btn" id="btn-start-auto-tour">▶ 啟動精選景點自動導覽</button>
+        <div id="highlight-list"></div>
+      </section>
+
+      <!-- Tab 3: Dijkstra Route Planner -->
+      <section class="tab-panel" role="tabpanel" id="tab-routing" aria-labelledby="tab-btn-routing">
+        <div class="route-form">
+          <label for="route-from">起點 (Start)</label>
+          <select class="route-select" id="route-from"></select>
+
+          <label for="route-to">終點 (Destination)</label>
+          <select class="route-select" id="route-to"></select>
+
+          <div class="route-actions">
+            <button type="button" class="primary-btn" id="btn-calc-route">🧭 規劃最短路徑</button>
+            <button type="button" class="secondary-btn" id="btn-clear-route">清除</button>
+          </div>
+        </div>
+
+        <div class="route-summary" id="route-summary" hidden aria-live="polite"></div>
+
+        <div class="zone-heading">熱門推薦路線</div>
+        <div class="preset-grid" id="route-presets"></div>
+      </section>
+
+      <!-- Tab 4: BlenderGIS Layers, Terrain Analysis & Lighting -->
+      <section class="tab-panel" role="tabpanel" id="tab-gis" aria-labelledby="tab-btn-gis">
+        <div class="zone-heading">日照與燈景模式</div>
+        <div class="lighting-btns">
+          <button type="button" class="secondary-btn lighting-btn active" data-light="day" aria-pressed="true">日間</button>
+          <button type="button" class="secondary-btn lighting-btn" data-light="sunset" aria-pressed="false">夕陽</button>
+          <button type="button" class="secondary-btn lighting-btn" data-light="night" aria-pressed="false">夜間</button>
+        </div>
+
+        <div class="zone-heading">地形分析著色 (BlenderGIS)</div>
+        <label for="terrain-mode-select" class="visually-hidden">選擇地形視覺化分析模式</label>
+        <select class="route-select" id="terrain-mode-select" style="margin-bottom:10px;">
+          <option value="satellite">🛰️ Google 衛星正射影像</option>
+          <option value="elevation">⛰️ 高程分帶 (Elevation)</option>
+          <option value="slope">📐 坡度分析 (Slope)</option>
+          <option value="aspect">🧭 坡向分析 (Aspect)</option>
+        </select>
+
+        <div class="slider-group">
+          <label for="dem-scale-slider">
+            <span>地形垂直倍數 (DEM)</span>
+            <strong id="dem-scale-val">1.0x</strong>
+          </label>
+          <input type="range" id="dem-scale-slider" min="0" max="3.5" step="0.2" value="1" />
+        </div>
+
+        <div class="zone-heading">GIS 圖層開關</div>
+        <label class="layer-row" for="lyr-bld-sat"><span>建物衛星屋頂與調和立面</span><input type="checkbox" id="lyr-bld-sat" checked /></label>
+        <label class="layer-row" for="lyr-campus"><span>校內館舍 (208 棟)</span><input type="checkbox" id="lyr-campus" checked /></label>
+        <label class="layer-row" for="lyr-context"><span>周邊街廓建物 (214 棟)</span><input type="checkbox" id="lyr-context" checked /></label>
+        <label class="layer-row" for="lyr-trees"><span>實測林木植栽 (16,713 株)</span><input type="checkbox" id="lyr-trees" checked /></label>
+        <label class="layer-row" for="lyr-contours"><span>DTM 2024 地形網格</span><input type="checkbox" id="lyr-contours" /></label>
+        <label class="layer-row" for="lyr-waters"><span>湖泊水域 (映霞／靜思湖)</span><input type="checkbox" id="lyr-waters" checked /></label>
+        <label class="layer-row" for="lyr-lawns"><span>情人坡・運動場・球場群</span><input type="checkbox" id="lyr-lawns" checked /></label>
+        <label class="layer-row" for="lyr-labels"><span>3D 館舍與地標標籤</span><input type="checkbox" id="lyr-labels" checked /></label>
+        <label class="layer-row" for="lyr-highlights"><span>20 處景點定位標記</span><input type="checkbox" id="lyr-highlights" checked /></label>
+        <label class="layer-row" for="lyr-traffic"><span>學府路／壽比路模擬車流</span><input type="checkbox" id="lyr-traffic" checked /></label>
+        <label class="layer-row" for="lyr-poi"><span>YouBike・公車站・停車場</span><input type="checkbox" id="lyr-poi" checked /></label>
+
+        <div class="gis-meta-note">
+          <strong>圖資融合精度：</strong><br />
+          6 份 TopoExport DXF（<code>10EB64</code>・<code>19FA8F</code>・<code>1FBD0E</code>・<code>2A99F4</code>・<code>6B2F1F</code>・<code>BFA284</code>）拼合 <strong>13,632</strong> DTM 節點（海拔 32.5–118.8m），重疊縫誤差平均 <strong>0.00–0.47m</strong>，融合 OSM 219 道路與 Google Z17 正射底圖。
+        </div>
+
+        <!-- QR Share on Laptop/iPad; Direct Share Button on Phone -->
+        <div class="share-block share-qr-desktop">
+          <button type="button" class="secondary-btn full-btn" id="btn-open-qr">📱 顯示行動裝置 QR Code</button>
+        </div>
+        <div class="share-block share-btn-mobile">
+          <button type="button" class="primary-btn full-btn" id="btn-share-mobile">🔗 分享屏科大 3D 導覽連結</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Right Detail Info Card (Bottom sheet on Mobile) -->
+  <section class="info-card" id="info-card" aria-live="polite" aria-label="選取館舍詳細資訊">
+    <div class="info-header">
+      <div>
+        <div class="info-title" id="info-title">建築名稱</div>
+        <div class="info-subtitle" id="info-subtitle">English Name</div>
+      </div>
+      <button type="button" class="close-btn" id="btn-close-info" aria-label="關閉資訊卡">×</button>
+    </div>
+    <p class="info-desc" id="info-desc"></p>
+    <div class="info-specs" id="info-specs"></div>
+    <div class="info-actions">
+      <button type="button" class="primary-btn" id="btn-info-fly">📍 拉近檢視</button>
+      <button type="button" class="secondary-btn" id="btn-info-route">🧭 導航至此</button>
+    </div>
+  </section>
+
+  <!-- Virtual D-Pad (Visible in Walk / Bike Mode) -->
+  <div class="dpad-overlay" id="dpad-overlay" aria-label="第一人稱虛擬方向控制器">
+    <div class="dpad-row">
+      <button type="button" class="dpad-btn" data-dir="forward" aria-label="前進">▲</button>
+    </div>
+    <div class="dpad-row">
+      <button type="button" class="dpad-btn" data-dir="left" aria-label="左轉">◀</button>
+      <button type="button" class="dpad-btn" data-dir="backward" aria-label="後退">▼</button>
+      <button type="button" class="dpad-btn" data-dir="right" aria-label="右轉">▶</button>
+    </div>
+    <div class="dpad-hint" id="dpad-hint">WASD / 方向鍵移動・拖曳環視</div>
+  </div>
+
+  <!-- 2D Satellite Mini-Map (Laptop & iPad) -->
+  <div class="minimap-box" aria-label="校園 2D 衛星迷你導覽圖">
+    <div class="minimap-header">
+      <span>🧭 衛星導覽圖（點擊飛覽）</span>
+      <span style="color:#5eead4;font-weight:700;">N ↑</span>
+    </div>
+    <canvas id="minimap-canvas" width="240" height="150"></canvas>
+  </div>
+
+  <!-- Bottom Mode & Quick-View Bar (Native iOS Tab Bar on Mobile) -->
+  <nav class="bottom-bar" aria-label="視角與移動模式工具列">
+    <button type="button" class="mode-btn active" data-mode="orbit" aria-pressed="true">🦅 空拍</button>
+    <button type="button" class="mode-btn" data-mode="walk" aria-pressed="false">🚶 漫步</button>
+    <button type="button" class="mode-btn" data-mode="bike" aria-pressed="false">🚲 單車</button>
+    <button type="button" class="mode-btn" id="btn-auto-tour" aria-pressed="false">▶ 導覽</button>
+    <div class="bar-divider" aria-hidden="true"></div>
+    <button type="button" class="mode-btn quick-view-btn" data-view="overview">全校</button>
+    <button type="button" class="mode-btn quick-view-btn" data-view="gate">大門獸醫</button>
+    <button type="button" class="mode-btn quick-view-btn" data-view="slope">情人坡</button>
+    <button type="button" class="mode-btn quick-view-btn" data-view="yingxia">映霞湖</button>
+    <button type="button" class="mode-btn quick-view-btn" data-view="sports">體育人社</button>
+    <button type="button" class="mode-btn quick-view-btn" data-view="jingsih">靜思湖</button>
+  </nav>
+
+  <!-- Native Modal Dialog: Official Reference Campus Map -->
+  <dialog class="map-dialog" id="map-dialog" closedby="any" aria-labelledby="map-dialog-title">
+    <div class="dialog-header">
+      <h2 id="map-dialog-title">🗺️ 國立屏東科技大學官方校園平面圖</h2>
+      <button type="button" class="close-btn" id="btn-close-map-x" aria-label="關閉平面圖視窗">×</button>
+    </div>
+    <div class="dialog-scroll">
+      <div class="map-zoom-controls">
+        <button type="button" class="secondary-btn" id="btn-map-zoom">🔍 放大檢視細節</button>
+      </div>
+      <div class="map-img-wrap" id="map-img-wrap">
+        <img id="official-map-img" src="assets/maps/npust_campus_map.jpg" alt="國立屏東科技大學官方校園平面示意圖，包含壽比路、學府路、情人坡、映霞湖、靜思湖及各學院館舍" loading="lazy" />
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="primary-btn full-btn" id="btn-close-map-footer">返回 3D 校園導覽</button>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Share QR Code (Laptop & iPad Only) -->
+  <dialog class="map-dialog qr-dialog" id="qr-dialog" closedby="any" aria-labelledby="qr-dialog-title">
+    <div class="dialog-header">
+      <h2 id="qr-dialog-title">📱 掃描開啟行動版 3D 校園導覽</h2>
+      <button type="button" class="close-btn" id="btn-close-qr-x" aria-label="關閉 QR Code 視窗">×</button>
+    </div>
+    <div class="dialog-scroll" style="text-align:center;">
+      <p style="font-size:16px;color:#e2e8f0;margin-bottom:12px;">使用 iPhone 或 iPad 相機掃描，或複製網址於 Safari「加入主畫面」體驗原生風格 PWA。</p>
+      <div class="qr-canvas-wrap">
+        <img id="qr-img" alt="屏科大 3D 校園導覽連結 QR Code" width="220" height="220" loading="lazy" />
+      </div>
+      <p id="qr-url-text" style="font-size:14px;color:#5eead4;word-break:break-all;margin-top:12px;"></p>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="primary-btn full-btn" id="btn-close-qr-footer">關閉視窗</button>
+    </div>
+  </dialog>
+
+  <!-- Core Scripts (100% Local & Zero-CORS) -->
+  <script src="libs/three.min.js"></script>
+  <script src="libs/OrbitControls.js"></script>
+  <script src="libs/tween.umd.js"></script>
+  <script src="data/npust_campus_bundle.js"></script>
+  <script src="js/scene_builder.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

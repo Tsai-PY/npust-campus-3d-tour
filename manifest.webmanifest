@@ -1,0 +1,32 @@
+{
+  "name": "國立屏東科技大學（屏科大 NPUST）3D 立體校園導覽系統",
+  "short_name": "屏科大3D導覽",
+  "description": "整合 BlenderGIS UTM 投影、地政司 Taiwan DTM 2024（6 圖磚拼接）、Overture 3D 建物、Meta 樹冠林木、OpenStreetMap 與 Google 衛星正射影像之屏科大 3D 校園導覽系統",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#065f46",
+  "background_color": "#0b1120",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

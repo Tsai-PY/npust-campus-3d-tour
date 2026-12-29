@@ -1,0 +1,13 @@
+.netlify/
+gis_pipeline/BlenderGIS-master/
+__pycache__/
+*.pyc
+blender/*.blend
+blender/*.blend1
+blender/*.glb
+data/osm_raw.json
+data/dxf/
+data/dxf_zips/
+verify_shots/
+.DS_Store
+Thumbs.db
