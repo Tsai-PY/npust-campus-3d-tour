@@ -28,8 +28,8 @@ BUNDLE_PATH = ROOT / "data" / "npust_campus_bundle.json"
 OUT_BLEND = Path(__file__).resolve().parent / "npust_campus.blend"
 OUT_GLB = Path(__file__).resolve().parent / "npust_campus.glb"
 
-TERRAIN_MIN_X = -1400.0
-TERRAIN_WIDTH = 2800.0
+TERRAIN_MIN_X = -1140.09
+TERRAIN_WIDTH = 2540.09
 TERRAIN_MIN_Z = -1000.0
 TERRAIN_DEPTH = 1800.0
 

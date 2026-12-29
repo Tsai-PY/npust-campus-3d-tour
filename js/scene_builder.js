@@ -962,7 +962,7 @@
     buildRoadTraffic() {
       // Smooth traffic paths matching real 學府路 & 壽比路 road geometry
       const xuefuPts = [
-        new THREE.Vector2(-1280, 162),
+        new THREE.Vector2(-1125, 163),
         new THREE.Vector2(-1085, 163),
         new THREE.Vector2(-820, 174),
         new THREE.Vector2(-560, 170),

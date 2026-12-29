@@ -24,12 +24,12 @@ GIS_PATH = DATA_DIR / "npust_gis_data.json"
 DXF_PATH = DATA_DIR / "dxf_highres.json"
 
 # Must match fetch_satellite_ortho.py & js/scene_builder.js terrain mesh exactly
-TERRAIN_MIN_X = -1400.0
+TERRAIN_MIN_X = -1140.09
 TERRAIN_MAX_X = 1400.0
 TERRAIN_MIN_Z = -1000.0
 TERRAIN_MAX_Z = 800.0
 
-CLIP_X = (TERRAIN_MIN_X + 20.0, TERRAIN_MAX_X - 20.0)
+CLIP_X = (TERRAIN_MIN_X + 10.0, TERRAIN_MAX_X - 20.0)
 CLIP_Z = (TERRAIN_MIN_Z + 20.0, TERRAIN_MAX_Z - 20.0)
 
 
@@ -540,7 +540,7 @@ def build_catalog():
     # 7. Filter Roads inside Terrain Bounds
     roads = []
     for r in gis["roads"]:
-        pts = [p for p in r["points"] if CLIP_X[0] - 80 <= p[0] <= CLIP_X[1] + 80 and CLIP_Z[0] - 80 <= p[1] <= CLIP_Z[1] + 80]
+        pts = [p for p in r["points"] if TERRAIN_MIN_X <= p[0] <= TERRAIN_MAX_X and TERRAIN_MIN_Z <= p[1] <= TERRAIN_MAX_Z]
         if len(pts) >= 2:
             roads.append({
                 "osm_id": r["osm_id"],

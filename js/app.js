@@ -134,7 +134,7 @@
       hint.textContent = mode === "bike"
         ? "校園單車騎行 (2.5x) — WASD / 按鈕移動・拖曳環視"
         : "第一人稱漫步 (1.8m) — WASD / 按鈕移動・拖曳環視";
-      fpState.x = Math.max(-1320, Math.min(1320, controls.target.x));
+      fpState.x = Math.max(-1115, Math.min(1320, controls.target.x));
       fpState.z = Math.max(-920, Math.min(720, controls.target.z));
     }
   }
@@ -540,7 +540,7 @@
   // 10. 2D Satellite Mini-Map
   const mmCanvas = document.getElementById("minimap-canvas");
   const mmCtx = mmCanvas.getContext("2d");
-  const MM_BOUNDS = { minX: -1240, maxX: 1290, minZ: -920, maxZ: 600 };
+  const MM_BOUNDS = { minX: -1135, maxX: 1290, minZ: -920, maxZ: 600 };
   const mmSatImg = new Image();
   let mmSatLoaded = false;
   mmSatImg.onload = () => { mmSatLoaded = true; };
@@ -903,7 +903,7 @@
       if (fpState.keys.KeyA) { fpState.x -= rightX * speed * 0.7 * dt; fpState.z -= rightZ * speed * 0.7 * dt; moving = true; }
       if (fpState.keys.KeyD) { fpState.x += rightX * speed * 0.7 * dt; fpState.z += rightZ * speed * 0.7 * dt; moving = true; }
 
-      fpState.x = Math.max(-1350, Math.min(1350, fpState.x));
+      fpState.x = Math.max(-1125, Math.min(1350, fpState.x));
       fpState.z = Math.max(-950, Math.min(750, fpState.z));
 
       if (moving) fpState.bob += dt * (currentMode === "bike" ? 9 : 11);

@@ -35,8 +35,8 @@ utm = UTM(51, True)
 OX, OY = utm.lonlat_to_utm(ORIGIN_LON, ORIGIN_LAT)
 
 # Terrain PlaneGeometry in scene_builder.js:
-# width=2800, depth=1800, offsetX=0, offsetZ=-100
-TERRAIN_MIN_X = -1400.0
+# width=2540.09, depth=1800
+TERRAIN_MIN_X = -1140.09
 TERRAIN_MAX_X = 1400.0
 TERRAIN_MIN_Z = -1000.0  # North (-Z)
 TERRAIN_MAX_Z = 800.0    # South (+Z)

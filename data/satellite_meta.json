@@ -1,8 +1,8 @@
 {
   "source": "Google Satellite (via BlenderGIS servicesDefs TMS & UTM Zone 51N)",
   "zoom": 17,
-  "width_px": 2564,
-  "height_px": 1600,
+  "width_px": 2048,
+  "height_px": 1409,
   "origin_wgs84": {
     "lat": 22.6425,
     "lon": 120.6065
@@ -12,7 +12,7 @@
     "northing": 2505924.27
   },
   "terrain_bounds_m": {
-    "min_x": -1400.0,
+    "min_x": -1140.09,
     "max_x": 1400.0,
     "min_z": -1000.0,
     "max_z": 800.0
