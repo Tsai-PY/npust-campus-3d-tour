@@ -320,7 +320,6 @@
     setBuildingSatelliteTexture(enabled) {
       this.buildingSatEnabled = enabled;
       this.buildingMeshEntries.forEach((entry) => {
-        entry.mesh.material = [enabled ? this.satRoofMat : entry.colorRoofMat, entry.wallMat];
         const useSatWall = enabled && entry.satWallTexDay;
         const dayT = useSatWall ? entry.satWallTexDay : entry.colorWallTexDay;
         const nightT = useSatWall ? entry.satWallTexNight : entry.colorWallTexNight;
@@ -560,14 +559,15 @@
           this.windowMaterials.push(wallMat);
         }
 
-        const roofKey = b.roof_color || "#475569";
+        // Clean off-white / light-gray architectural roof (never drapes ground satellite trees onto roofs)
+        const roofKey = b.is_campus ? "#e5e7eb" : "#cbd5e1";
         let roofMat = this.roofMatCache.get(roofKey);
         if (!roofMat) {
-          roofMat = new THREE.MeshStandardMaterial({ color: roofKey, roughness: 0.8, metalness: 0.05 });
+          roofMat = new THREE.MeshStandardMaterial({ color: roofKey, roughness: 0.78, metalness: 0.04 });
           this.roofMatCache.set(roofKey, roofMat);
         }
 
-        const mesh = new THREE.Mesh(geo, [this.buildingSatEnabled ? this.satRoofMat : roofMat, wallMat]);
+        const mesh = new THREE.Mesh(geo, [roofMat, wallMat]);
         mesh.position.y = baseY;
         mesh.castShadow = b.is_campus;
         mesh.receiveShadow = true;

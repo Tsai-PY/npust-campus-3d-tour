@@ -193,7 +193,7 @@ def main():
     mat_ctx = make_material("Context_Urban", (0.62, 0.66, 0.72, 1.0), 0.75)
     mat_water = make_material("Lake_Water", (0.08, 0.48, 0.68, 1.0), 0.12, 0.25)
     mat_court = make_material("Court_Surface", (0.14, 0.56, 0.42, 1.0), 0.85)
-    mat_sat_roof = bpy.data.materials.get("Terrain_Google_Satellite")
+    mat_roof_gray = make_material("Roof_OffWhite_Gray", (0.89, 0.90, 0.92, 1.0), 0.78)
 
     for idx, b in enumerate(bundle.get("buildings", [])):
         cx, cz = b["centroid"]
@@ -205,7 +205,7 @@ def main():
             mat, col = mat_gh, col_campus
         else:
             mat, col = mat_campus, col_campus
-        build_extruded_polygon(name, b["polygon"], base_z, b.get("height", 11.5), mat, col, roof_mat=mat_sat_roof)
+        build_extruded_polygon(name, b["polygon"], base_z, b.get("height", 11.5), mat, col, roof_mat=mat_roof_gray)
 
     for w in bundle.get("waters", []):
         cx, cz = w["centroid"]

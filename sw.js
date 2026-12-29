@@ -1,5 +1,5 @@
 /* NPUST 3D Campus Tour — Service Worker (Offline App Shell Cache) */
-const CACHE_NAME = "npust-campus-3d-v4";
+const CACHE_NAME = "npust-campus-3d-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
